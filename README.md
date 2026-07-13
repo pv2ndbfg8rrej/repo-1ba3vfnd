@@ -1,1 +1,123 @@
-# repo-1ba3vfnd
+# Rust Script Panel
+
+青龙面板风格的团队脚本管理应用。当前仓库是项目骨架与技术 Spike，验证 Rust
+控制平面、SQLite 调度事务、Worker Lease 和 Vue 管理端的关键技术路径。
+
+## 当前能力
+
+- Rust 2024 Workspace：
+  - `panel-api`：Axum API 与管理端静态文件服务。
+  - `panel-core`：跨进程领域契约。
+  - `panel-db`：SQLx SQLite 与事务实现。
+  - `panel-worker`：独立非 root Worker 骨架。
+- 完整首版 SQLite DDL 和 RBAC/Runtime Profile 系统种子数据。
+- Schedule Occurrence 唯一屏障和 `BEGIN IMMEDIATE` 调度事务。
+- Run 原子领取、Attempt Lease、容量计数、完成和过期 Lease 恢复。
+- Vue 3 + TypeScript 系统状态页。
+- 非 root、只读文件系统、无宿主 Docker Socket 的 Docker Compose 基线。
+
+## 安全边界
+
+本 Spike **不执行实际脚本**。Worker 领取任务后只模拟执行并完成 Attempt。
+
+全部任务网络能力当前采用 fail-closed：
+
+- `none`：尚未实现每次运行的网络 Namespace。
+- `internet`：尚不能保证阻断宿主机和 LAN。
+- `internal`：尚未实现任务级 Allowlist。
+
+Compose Control Network 无外部路由，只是 Worker 控制通道的纵深防御，不等同于
+任务级网络隔离，因此能力 API 会把三种模式都报告为不支持。
+
+系统 Runtime Profile 默认未激活，部署者必须固定可信镜像摘要后才能启用。内部
+Worker API 由 `X-Panel-Internal-Token` 保护；完整用户登录、RBAC 中间件、CSRF
+和秘密加密属于后续迭代。
+
+## 环境要求
+
+- Rust stable，最低 1.85
+- Node.js 20
+- npm 10
+- Docker 27 与 Docker Compose 2（容器方式）
+
+## 本地开发
+
+```bash
+cp .env.example .env
+make bootstrap
+```
+
+终端 1：
+
+```bash
+make dev-api
+```
+
+终端 2：
+
+```bash
+make dev-web
+```
+
+访问 Vite 输出的管理端地址。开发服务器会把 `/api` 代理到
+`http://127.0.0.1:8080`。
+
+单次运行 Worker 骨架：
+
+```bash
+PANEL_API_URL=http://127.0.0.1:8080 \
+PANEL_INTERNAL_TOKEN=development-only-change-me \
+PANEL_WORKER_ID=018f3000-0000-7000-8000-000000000001 \
+PANEL_WORKER_ONCE=true \
+cargo run -p panel-worker
+```
+
+## Docker Compose
+
+先设置非默认内部令牌：
+
+```bash
+cp .env.example .env
+# 编辑 .env 中的 PANEL_INTERNAL_TOKEN
+docker compose up --build
+```
+
+管理端和 API 通过 `http://127.0.0.1:8080` 暴露。Worker 只连接内部 Control
+Network；未挂载 Docker Socket。
+
+## API
+
+公开的 Spike Endpoint：
+
+```text
+GET /api/v1/system/health
+GET /api/v1/system/capabilities
+```
+
+内部 Endpoint：
+
+```text
+POST /internal/v1/scheduler/dispatch
+POST /internal/v1/leases/recover
+POST /internal/v1/workers/{workerId}/heartbeat
+POST /internal/v1/workers/{workerId}/claims
+POST /internal/v1/workers/{workerId}/attempts/{attemptId}/complete
+```
+
+内部 Endpoint 必须携带 `X-Panel-Internal-Token`。
+
+## 质量检查
+
+```bash
+make check
+```
+
+该命令执行 Rust 格式、Clippy、测试，以及前端 Audit、Lint、类型检查、测试和构建。
+
+## 下一阶段
+
+1. 登录、Session、CSRF、RBAC 中间件和首个 Admin 引导。
+2. Script/Version/Schedule/Run 的正式 REST API。
+3. 实际执行器、日志流和固定摘要 Runtime 镜像。
+4. `internet`/`internal` 网络策略执行与部署能力检测。
+5. Git 凭据加密、严格 SSH Host Key 校验和青龙一次性导入。
