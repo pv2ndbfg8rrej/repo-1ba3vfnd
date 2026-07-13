@@ -1,10 +1,13 @@
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
 
 use anyhow::Context;
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{
+        HeaderMap, StatusCode,
+        header::{CONTENT_TYPE, HeaderValue},
+    },
     response::{IntoResponse, Response},
     routing::{any, get, post},
 };
@@ -12,8 +15,9 @@ use clap::Parser;
 use panel_core::{
     ClaimRunCommand, CompleteAttemptCommand, DispatchScheduleCommand, Health, NetworkCapability,
     RuntimeCapability, ScriptLanguage, SystemCapabilities,
+    security::{PasswordEngine, SecretCipher, SecurityError, constant_time_eq},
 };
-use panel_db::{Database, DatabaseError};
+use panel_db::{Database, DatabaseError, SessionDurations};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_http::{
@@ -23,6 +27,8 @@ use tower_http::{
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
+
+mod auth;
 
 #[derive(Debug, Parser)]
 #[command(version, about = "Rust Script Panel API technical spike")]
@@ -37,6 +43,24 @@ struct Arguments {
     database_url: String,
     #[arg(long, env = "PANEL_INTERNAL_TOKEN")]
     internal_token: String,
+    #[arg(long, env = "PANEL_SETUP_TOKEN_FILE")]
+    setup_token_file: Option<PathBuf>,
+    #[arg(long, env = "PANEL_MASTER_KEY_FILE")]
+    master_key_file: Option<PathBuf>,
+    #[arg(long, env = "PANEL_COOKIE_SECURE", default_value_t = true)]
+    cookie_secure: bool,
+    #[arg(
+        long,
+        env = "PANEL_SESSION_IDLE_MS",
+        default_value_t = 30 * 60 * 1000
+    )]
+    session_idle_ms: i64,
+    #[arg(
+        long,
+        env = "PANEL_SESSION_ABSOLUTE_MS",
+        default_value_t = 7 * 24 * 60 * 60 * 1000
+    )]
+    session_absolute_ms: i64,
     #[arg(long, env = "PANEL_BOOTSTRAP_WORKER_ID")]
     bootstrap_worker_id: Option<Uuid>,
     #[arg(
@@ -50,9 +74,14 @@ struct Arguments {
 }
 
 #[derive(Clone)]
-struct AppState {
-    database: Database,
-    internal_token: Arc<str>,
+pub(crate) struct AppState {
+    pub(crate) database: Database,
+    pub(crate) internal_token: Arc<str>,
+    pub(crate) setup_token: Option<Arc<[u8]>>,
+    pub(crate) password_engine: Arc<PasswordEngine>,
+    pub(crate) dummy_password_hash: Arc<str>,
+    pub(crate) cookie_secure: bool,
+    pub(crate) session_durations: SessionDurations,
 }
 
 #[tokio::main]
@@ -71,6 +100,22 @@ async fn main() -> anyhow::Result<()> {
         .migrate()
         .await
         .context("run database migrations")?;
+    let setup_token = arguments
+        .setup_token_file
+        .as_deref()
+        .map(read_secret_file)
+        .transpose()
+        .context("read setup token file")?
+        .map(Arc::from);
+    if let Some(path) = arguments.master_key_file.as_deref() {
+        let cipher = SecretCipher::from_file(path).context("read master key file")?;
+        info!(
+            key_version = cipher.active_version(),
+            "master keyring loaded"
+        );
+    }
+    let password_engine = Arc::new(auth::password_engine());
+    let dummy_password_hash = auth::dummy_password_hash(&password_engine)?;
     if let Some(worker_id) = arguments.bootstrap_worker_id {
         database
             .upsert_worker(
@@ -90,6 +135,14 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         database,
         internal_token: Arc::from(arguments.internal_token),
+        setup_token,
+        password_engine,
+        dummy_password_hash,
+        cookie_secure: arguments.cookie_secure,
+        session_durations: SessionDurations {
+            idle_ms: arguments.session_idle_ms,
+            absolute_ms: arguments.session_absolute_ms,
+        },
     };
     let app = router(state, arguments.web_dist);
     let listener = tokio::net::TcpListener::bind(&arguments.listen)
@@ -105,7 +158,12 @@ async fn main() -> anyhow::Result<()> {
 fn router(state: AppState, web_dist: Option<PathBuf>) -> Router {
     let public = Router::new()
         .route("/api/v1/system/health", get(health))
-        .route("/api/v1/system/capabilities", get(capabilities));
+        .route("/api/v1/system/capabilities", get(capabilities))
+        .route("/api/v1/setup/status", get(auth::setup_status))
+        .route("/api/v1/setup/admin", post(auth::setup_admin))
+        .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/logout", post(auth::logout))
+        .route("/api/v1/me", get(auth::current_user));
     let internal = Router::new()
         .route("/internal/v1/scheduler/dispatch", post(dispatch_schedule))
         .route("/internal/v1/leases/recover", post(recover_leases))
@@ -278,8 +336,9 @@ async fn recover_leases(
 fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
     let supplied = headers
         .get("x-panel-internal-token")
-        .and_then(|value| value.to_str().ok());
-    if supplied == Some(state.internal_token.as_ref()) {
+        .map(HeaderValue::as_bytes);
+    if supplied.is_some_and(|supplied| constant_time_eq(supplied, state.internal_token.as_bytes()))
+    {
         Ok(())
     } else {
         Err(AppError::Unauthorized)
@@ -289,7 +348,14 @@ fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
 #[derive(Debug)]
 enum AppError {
     Database(DatabaseError),
+    Security(SecurityError),
     Unauthorized,
+    Forbidden,
+    Csrf,
+    AccountLocked,
+    SetupComplete,
+    SetupTokenUnavailable,
+    Validation(&'static str),
 }
 
 impl From<DatabaseError> for AppError {
@@ -298,42 +364,137 @@ impl From<DatabaseError> for AppError {
     }
 }
 
+impl From<SecurityError> for AppError {
+    fn from(error: SecurityError) -> Self {
+        Self::Security(error)
+    }
+}
+
 #[derive(Debug, Serialize)]
 struct Problem {
     r#type: &'static str,
     title: &'static str,
     status: u16,
+    code: &'static str,
     detail: String,
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let (status, title, detail) = match self {
+        let (status, title, code, detail) = match self {
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 "Unauthorized",
-                "A valid internal worker token is required".into(),
+                "unauthorized",
+                "Valid authentication is required".into(),
+            ),
+            Self::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "Forbidden",
+                "forbidden",
+                "The authenticated user lacks the required permission".into(),
+            ),
+            Self::Csrf => (
+                StatusCode::FORBIDDEN,
+                "CSRF validation failed",
+                "csrf_failed",
+                "The CSRF cookie and header must match the authenticated session".into(),
+            ),
+            Self::AccountLocked => (
+                StatusCode::LOCKED,
+                "Account locked",
+                "account_locked",
+                "The account is temporarily locked".into(),
+            ),
+            Self::SetupComplete => (
+                StatusCode::CONFLICT,
+                "Setup already completed",
+                "setup_complete",
+                "The first administrator can only be created while no users exist".into(),
+            ),
+            Self::SetupTokenUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Setup unavailable",
+                "setup_token_unavailable",
+                "A setup token file is required before creating the first administrator".into(),
+            ),
+            Self::Validation(detail) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Validation failed",
+                "validation_failed",
+                detail.into(),
+            ),
+            Self::Database(DatabaseError::SetupComplete) => {
+                return Self::SetupComplete.into_response();
+            }
+            Self::Database(DatabaseError::AccountLocked) => {
+                return Self::AccountLocked.into_response();
+            }
+            Self::Database(DatabaseError::PermissionDenied(_)) => {
+                return Self::Forbidden.into_response();
+            }
+            Self::Database(DatabaseError::LastAdmin) => (
+                StatusCode::CONFLICT,
+                "Last administrator required",
+                "last_admin_required",
+                "The operation would remove the last effective administrator".into(),
+            ),
+            Self::Database(DatabaseError::NotFound) => (
+                StatusCode::NOT_FOUND,
+                "Not found",
+                "not_found",
+                "The requested resource was not found".into(),
             ),
             Self::Database(error) => {
                 error!(%error, "database request failed");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Database operation failed",
+                    "database_error",
+                    "The operation could not be completed".into(),
+                )
+            }
+            Self::Security(error) => {
+                error!(%error, "security operation failed");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Security operation failed",
+                    "security_error",
                     "The operation could not be completed".into(),
                 )
             }
         };
-        (
+        let mut response = (
             status,
             Json(Problem {
                 r#type: "about:blank",
                 title,
                 status: status.as_u16(),
+                code,
                 detail,
             }),
         )
-            .into_response()
+            .into_response();
+        response.headers_mut().insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        );
+        response
     }
+}
+
+fn read_secret_file(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
+    let mut secret = fs::read(path)?;
+    while secret
+        .last()
+        .is_some_and(|byte| matches!(byte, b'\n' | b'\r'))
+    {
+        secret.pop();
+    }
+    if secret.is_empty() {
+        anyhow::bail!("secret file is empty");
+    }
+    Ok(secret)
 }
 
 async fn shutdown_signal() {
