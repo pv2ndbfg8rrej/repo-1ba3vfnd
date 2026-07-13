@@ -1,0 +1,17 @@
+{
+  "name": "rust-script-panel-docs",
+  "private": true,
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "scripts": {
+    "check": "npm run lint:openapi && npm run validate:openapi && npm run validate:docs",
+    "lint:openapi": "redocly lint design/openapi.yaml --config design/redocly.yaml",
+    "validate:openapi": "node scripts/validate-openapi.mjs",
+    "validate:docs": "node scripts/validate-docs.mjs && python3 scripts/validate-artifacts.py"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.37.0",
+    "yaml": "2.9.0"
+  }
+}

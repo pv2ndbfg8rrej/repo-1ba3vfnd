@@ -1,0 +1,1508 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Script Harbor — 页面原型</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --text: #172033;
+      --text-soft: #667085;
+      --border: #e5eaf2;
+      --brand: #4f46e5;
+      --brand-soft: #eef2ff;
+      --success: #16a34a;
+      --success-soft: #ecfdf3;
+      --warning: #d97706;
+      --warning-soft: #fff7ed;
+      --danger: #dc2626;
+      --danger-soft: #fef2f2;
+      --info: #0284c7;
+      --info-soft: #f0f9ff;
+      --code: #0f172a;
+      --sidebar: 244px;
+      --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 8px 24px rgba(16, 24, 40, .05);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      color: var(--text);
+      background: var(--bg);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+        "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+    }
+
+    button, input, select, textarea { font: inherit; }
+    button { cursor: pointer; }
+    a { color: inherit; text-decoration: none; }
+
+    .app { min-height: 100vh; }
+
+    .sidebar {
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: var(--sidebar);
+      background: #111827;
+      color: #d1d5db;
+      padding: 20px 14px;
+      overflow-y: auto;
+      z-index: 20;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 0 10px 20px;
+      color: #fff;
+    }
+
+    .brand-mark {
+      width: 36px;
+      height: 36px;
+      display: grid;
+      place-items: center;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #818cf8, #4f46e5);
+      box-shadow: 0 8px 20px rgba(79, 70, 229, .35);
+      font-weight: 800;
+    }
+
+    .brand strong { display: block; font-size: 15px; }
+    .brand small { color: #9ca3af; font-size: 11px; }
+
+    .nav-group { margin: 12px 0 20px; }
+    .nav-title {
+      padding: 0 12px 7px;
+      color: #6b7280;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-height: 40px;
+      padding: 9px 12px;
+      margin: 3px 0;
+      border: 0;
+      border-radius: 8px;
+      width: 100%;
+      background: transparent;
+      color: #cbd5e1;
+      text-align: left;
+    }
+
+    .nav-item:hover { background: rgba(255, 255, 255, .06); color: #fff; }
+    .nav-item.active { background: #312e81; color: #fff; }
+    .nav-icon {
+      width: 20px;
+      text-align: center;
+      color: #9ca3af;
+      font-size: 15px;
+    }
+    .nav-item.active .nav-icon { color: #c7d2fe; }
+    .nav-badge {
+      margin-left: auto;
+      min-width: 20px;
+      padding: 2px 6px;
+      border-radius: 20px;
+      background: #374151;
+      color: #d1d5db;
+      font-size: 11px;
+      text-align: center;
+    }
+    .nav-badge.danger { background: #7f1d1d; color: #fecaca; }
+
+    .main {
+      min-height: 100vh;
+      margin-left: var(--sidebar);
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      height: 64px;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      padding: 0 28px;
+      background: rgba(255, 255, 255, .94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      z-index: 15;
+    }
+
+    .crumb { color: var(--text-soft); white-space: nowrap; }
+    .crumb strong { color: var(--text); }
+
+    .search {
+      position: relative;
+      width: min(420px, 38vw);
+      margin-left: auto;
+    }
+    .search input {
+      width: 100%;
+      height: 36px;
+      padding: 0 68px 0 35px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-muted);
+      outline: none;
+    }
+    .search input:focus { border-color: #a5b4fc; box-shadow: 0 0 0 3px #eef2ff; }
+    .search .search-symbol { position: absolute; left: 12px; top: 9px; color: #98a2b3; }
+    .shortcut {
+      position: absolute;
+      right: 8px;
+      top: 7px;
+      padding: 3px 7px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      color: #98a2b3;
+      background: #fff;
+      font-size: 11px;
+    }
+
+    .system-pill {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 10px;
+      border: 1px solid #bbf7d0;
+      border-radius: 18px;
+      background: var(--success-soft);
+      color: #166534;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+    .role-select {
+      height: 34px;
+      padding: 0 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fff;
+      color: var(--text);
+    }
+
+    .avatar {
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border: 0;
+      border-radius: 50%;
+      background: #e0e7ff;
+      color: #3730a3;
+      font-weight: 700;
+    }
+
+    .content { padding: 28px; }
+    .page { display: none; animation: fade .18s ease; }
+    .page.active { display: block; }
+    @keyframes fade { from { opacity: .5; transform: translateY(2px); } }
+
+    .page-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 18px;
+      margin-bottom: 22px;
+    }
+    .page-head h1 { margin: 0 0 5px; font-size: 24px; letter-spacing: -.02em; }
+    .page-head p { margin: 0; color: var(--text-soft); }
+    .head-actions { display: flex; gap: 9px; align-items: center; }
+
+    .btn {
+      min-height: 36px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 13px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fff;
+      color: var(--text);
+      font-weight: 600;
+      box-shadow: 0 1px 1px rgba(16, 24, 40, .02);
+    }
+    .btn:hover { background: #f9fafb; }
+    .btn.primary { color: #fff; background: var(--brand); border-color: var(--brand); }
+    .btn.primary:hover { background: #4338ca; }
+    .btn.danger { color: var(--danger); border-color: #fecaca; background: #fff; }
+    .btn.ghost { border-color: transparent; box-shadow: none; background: transparent; }
+    .btn.small { min-height: 30px; padding: 5px 9px; font-size: 12px; }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+    }
+    .card-head {
+      min-height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-head h2, .card-head h3 { margin: 0; font-size: 15px; }
+    .card-body { padding: 18px; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .metric { padding: 18px; }
+    .metric-label { color: var(--text-soft); font-size: 12px; }
+    .metric-value { margin: 9px 0 5px; font-size: 28px; font-weight: 750; letter-spacing: -.03em; }
+    .metric-meta { color: var(--text-soft); font-size: 12px; }
+    .up { color: var(--success); }
+    .down { color: var(--danger); }
+
+    .overview-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(300px, .8fr);
+      gap: 18px;
+    }
+    .stack { display: grid; gap: 18px; }
+
+    .chart {
+      height: 220px;
+      position: relative;
+      padding: 20px 15px 28px;
+      overflow: hidden;
+    }
+    .chart-grid {
+      position: absolute;
+      inset: 20px 15px 30px;
+      background:
+        linear-gradient(to bottom, transparent 24%, #edf0f5 25%, transparent 26%, transparent 49%, #edf0f5 50%, transparent 51%, transparent 74%, #edf0f5 75%, transparent 76%);
+    }
+    .bars {
+      height: 100%;
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: flex-end;
+      gap: 9px;
+    }
+    .bar-group { flex: 1; height: 100%; display: flex; align-items: flex-end; gap: 2px; }
+    .bar { width: 50%; min-width: 3px; border-radius: 3px 3px 0 0; }
+    .bar.ok { background: #818cf8; }
+    .bar.fail { background: #fca5a5; }
+    .chart-labels {
+      display: flex;
+      justify-content: space-between;
+      color: #98a2b3;
+      font-size: 10px;
+      margin-top: 7px;
+    }
+
+    .list { display: grid; }
+    .list-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 0;
+      border-bottom: 1px solid #eef1f5;
+    }
+    .list-row:last-child { border-bottom: 0; }
+    .list-main { min-width: 0; flex: 1; }
+    .list-main strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .list-main small { color: var(--text-soft); }
+
+    .status-icon {
+      width: 30px;
+      height: 30px;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
+      font-weight: 800;
+    }
+    .status-icon.ok { color: #15803d; background: var(--success-soft); }
+    .status-icon.fail { color: #b91c1c; background: var(--danger-soft); }
+    .status-icon.run { color: #4338ca; background: var(--brand-soft); }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 20px;
+      background: #f2f4f7;
+      color: #475467;
+      font-size: 11px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    .badge.success { color: #166534; background: var(--success-soft); }
+    .badge.warning { color: #9a3412; background: var(--warning-soft); }
+    .badge.danger { color: #991b1b; background: var(--danger-soft); }
+    .badge.info { color: #075985; background: var(--info-soft); }
+    .badge.brand { color: #3730a3; background: var(--brand-soft); }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 9px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .control {
+      min-height: 34px;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: #fff;
+      color: var(--text);
+      outline: none;
+    }
+    .control:focus { border-color: #a5b4fc; box-shadow: 0 0 0 3px #eef2ff; }
+    .toolbar .grow { min-width: 220px; flex: 1; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      padding: 11px 14px;
+      background: #fafbfc;
+      border-bottom: 1px solid var(--border);
+      color: var(--text-soft);
+      font-size: 11px;
+      font-weight: 700;
+      text-align: left;
+      white-space: nowrap;
+    }
+    td {
+      padding: 13px 14px;
+      border-bottom: 1px solid #eef1f5;
+      vertical-align: middle;
+    }
+    tbody tr:hover { background: #fafbff; }
+    tbody tr:last-child td { border-bottom: 0; }
+    .name-cell { display: flex; align-items: center; gap: 10px; min-width: 180px; }
+    .lang {
+      width: 32px;
+      height: 32px;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
+      background: #f2f4f7;
+      color: #344054;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .sub { color: var(--text-soft); font-size: 12px; }
+    .actions { display: flex; gap: 4px; justify-content: flex-end; }
+    .pagination {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      color: var(--text-soft);
+    }
+
+    .switch {
+      width: 36px;
+      height: 20px;
+      padding: 2px;
+      border: 0;
+      border-radius: 20px;
+      background: #d0d5dd;
+      transition: .15s;
+    }
+    .switch::after {
+      content: "";
+      display: block;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 2px rgba(0,0,0,.18);
+      transition: .15s;
+    }
+    .switch.on { background: var(--brand); }
+    .switch.on::after { transform: translateX(16px); }
+
+    .tabs {
+      display: flex;
+      gap: 3px;
+      border-bottom: 1px solid var(--border);
+      padding: 0 18px;
+      background: #fff;
+    }
+    .tab {
+      padding: 13px 12px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--text-soft);
+      font-weight: 600;
+    }
+    .tab.active { color: var(--brand); border-bottom-color: var(--brand); }
+
+    .editor-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 280px;
+      min-height: 520px;
+    }
+    .editor {
+      background: var(--code);
+      color: #cbd5e1;
+      padding: 18px 0;
+      font: 13px/1.7 "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+      overflow: auto;
+    }
+    .code-line { display: flex; white-space: pre; }
+    .line-no {
+      width: 46px;
+      flex: 0 0 46px;
+      padding-right: 14px;
+      color: #475569;
+      text-align: right;
+      user-select: none;
+    }
+    .kw { color: #c084fc; }
+    .fn { color: #60a5fa; }
+    .str { color: #86efac; }
+    .comment { color: #64748b; }
+    .editor-side { padding: 18px; border-left: 1px solid var(--border); }
+    .info-block { margin-bottom: 19px; }
+    .info-block label {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--text-soft);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .info-block strong { display: block; font-size: 13px; }
+
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .field { display: grid; gap: 6px; }
+    .field.full { grid-column: 1 / -1; }
+    .field label { color: #344054; font-size: 12px; font-weight: 700; }
+    .field small { color: var(--text-soft); }
+    .field input, .field select, .field textarea {
+      width: 100%;
+      min-height: 38px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fff;
+      outline: none;
+    }
+    .field textarea { min-height: 90px; resize: vertical; }
+    .field input:focus, .field select:focus, .field textarea:focus {
+      border-color: #a5b4fc;
+      box-shadow: 0 0 0 3px #eef2ff;
+    }
+
+    .section-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin: 4px 0 14px;
+      font-size: 14px;
+      font-weight: 750;
+    }
+    .divider { height: 1px; background: var(--border); margin: 20px 0; }
+
+    .run-layout {
+      display: grid;
+      grid-template-columns: 290px minmax(0, 1fr);
+      min-height: 590px;
+    }
+    .run-meta { padding: 18px; border-right: 1px solid var(--border); }
+    .meta-row { margin-bottom: 16px; }
+    .meta-row span { display: block; color: var(--text-soft); font-size: 11px; margin-bottom: 4px; }
+    .meta-row code { font-size: 11px; word-break: break-all; }
+    .log-panel { display: flex; flex-direction: column; min-width: 0; background: var(--code); }
+    .log-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 50px;
+      padding: 0 13px;
+      border-bottom: 1px solid #263247;
+      color: #cbd5e1;
+    }
+    .log-toolbar .control {
+      min-height: 30px;
+      color: #cbd5e1;
+      background: #172033;
+      border-color: #334155;
+    }
+    .log {
+      flex: 1;
+      min-height: 480px;
+      padding: 14px 18px;
+      overflow: auto;
+      color: #d1fae5;
+      font: 12px/1.8 "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+      white-space: pre-wrap;
+    }
+    .log .time { color: #64748b; }
+    .log .warn { color: #fbbf24; }
+    .log .err { color: #fda4af; }
+
+    .banner {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      border: 1px solid #fed7aa;
+      border-radius: 9px;
+      background: var(--warning-soft);
+      color: #9a3412;
+    }
+    .banner.info { border-color: #bae6fd; background: var(--info-soft); color: #075985; }
+    .banner.success { border-color: #bbf7d0; background: var(--success-soft); color: #166534; }
+
+    .stepper { display: flex; margin-bottom: 22px; }
+    .step { position: relative; flex: 1; text-align: center; color: #98a2b3; font-size: 12px; }
+    .step::before {
+      content: attr(data-step);
+      position: relative;
+      z-index: 2;
+      width: 28px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      margin: 0 auto 7px;
+      border: 2px solid #d0d5dd;
+      border-radius: 50%;
+      background: #fff;
+      font-weight: 700;
+    }
+    .step::after {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      top: 13px;
+      left: 50%;
+      width: 100%;
+      height: 2px;
+      background: #e5e7eb;
+    }
+    .step:last-child::after { display: none; }
+    .step.active { color: var(--brand); font-weight: 700; }
+    .step.active::before { border-color: var(--brand); background: var(--brand); color: #fff; }
+    .step.done { color: var(--success); }
+    .step.done::before { content: "✓"; border-color: var(--success); background: var(--success); color: #fff; }
+    .step.done::after { background: #86efac; }
+
+    .upload {
+      padding: 42px 20px;
+      border: 2px dashed #cbd5e1;
+      border-radius: 12px;
+      background: #fafbfc;
+      text-align: center;
+    }
+    .upload strong { display: block; margin-bottom: 6px; }
+    .upload p { color: var(--text-soft); }
+
+    .role-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+    .role-card { padding: 16px; }
+    .role-card strong { display: block; margin-bottom: 6px; }
+    .role-card p { min-height: 38px; margin: 0 0 12px; color: var(--text-soft); font-size: 12px; }
+
+    .worker-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .worker { padding: 17px; }
+    .worker-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+    .worker h3 { margin: 0; font-size: 14px; }
+    .progress { height: 6px; border-radius: 5px; background: #eef1f5; overflow: hidden; }
+    .progress > span { display: block; height: 100%; border-radius: 5px; background: var(--brand); }
+
+    .permission-matrix td:not(:first-child), .permission-matrix th:not(:first-child) { text-align: center; }
+    .check { color: var(--success); font-weight: 900; }
+    .dash { color: #cbd5e1; }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(15, 23, 42, .55);
+      z-index: 100;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: min(560px, 100%);
+      max-height: 88vh;
+      overflow: auto;
+      background: #fff;
+      border-radius: 14px;
+      box-shadow: 0 24px 70px rgba(15, 23, 42, .28);
+    }
+    .modal-head, .modal-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .modal-head h2 { margin: 0; font-size: 17px; }
+    .modal-body { padding: 20px; }
+    .modal-foot { border-top: 1px solid var(--border); border-bottom: 0; justify-content: flex-end; }
+
+    .toast {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      padding: 13px 16px;
+      border: 1px solid #bbf7d0;
+      border-radius: 10px;
+      background: #fff;
+      color: #166534;
+      box-shadow: 0 15px 40px rgba(16, 24, 40, .16);
+      z-index: 120;
+    }
+    .toast.show { display: flex; animation: toast .2s ease; }
+    @keyframes toast { from { opacity: 0; transform: translateY(8px); } }
+
+    .mobile-menu { display: none; }
+    .role-hidden { display: none !important; }
+
+    @media (max-width: 1180px) {
+      :root { --sidebar: 210px; }
+      .metrics { grid-template-columns: repeat(2, 1fr); }
+      .overview-grid { grid-template-columns: 1fr; }
+      .worker-grid { grid-template-columns: repeat(2, 1fr); }
+      .role-cards { grid-template-columns: repeat(2, 1fr); }
+      .editor-layout { grid-template-columns: 1fr; }
+      .editor-side { border-left: 0; border-top: 1px solid var(--border); }
+    }
+
+    @media (max-width: 760px) {
+      :root { --sidebar: 260px; }
+      .sidebar { transform: translateX(-100%); transition: .2s; }
+      .sidebar.open { transform: translateX(0); }
+      .main { margin-left: 0; }
+      .mobile-menu { display: inline-flex; }
+      .topbar { padding: 0 14px; }
+      .search, .system-pill { display: none; }
+      .content { padding: 18px 14px; }
+      .metrics { grid-template-columns: 1fr; }
+      .page-head { flex-direction: column; }
+      .run-layout { grid-template-columns: 1fr; }
+      .run-meta { border-right: 0; border-bottom: 1px solid var(--border); }
+      .form-grid { grid-template-columns: 1fr; }
+      .role-cards, .worker-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark">S</div>
+        <div><strong>Script Harbor</strong><small>Rust automation panel</small></div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-title">工作台</div>
+        <button class="nav-item active" data-page="overview"><span class="nav-icon">◫</span>概览</button>
+        <button class="nav-item" data-page="scripts"><span class="nav-icon">⌘</span>脚本<span class="nav-badge">24</span></button>
+        <button class="nav-item" data-page="schedules"><span class="nav-icon">◷</span>定时任务<span class="nav-badge">18</span></button>
+        <button class="nav-item" data-page="runs"><span class="nav-icon">▶</span>运行记录<span class="nav-badge danger">2</span></button>
+      </div>
+
+      <div class="nav-group needs-maintainer">
+        <div class="nav-title">资源</div>
+        <button class="nav-item" data-page="environment"><span class="nav-icon">◇</span>环境变量</button>
+        <button class="nav-item" data-page="repositories"><span class="nav-icon">⑂</span>Git 仓库</button>
+        <button class="nav-item" data-page="imports"><span class="nav-icon">⇲</span>青龙迁移</button>
+      </div>
+
+      <div class="nav-group needs-admin">
+        <div class="nav-title">团队</div>
+        <button class="nav-item" data-page="users"><span class="nav-icon">♙</span>用户</button>
+        <button class="nav-item" data-page="roles"><span class="nav-icon">⌑</span>角色</button>
+        <button class="nav-item" data-page="audit"><span class="nav-icon">≡</span>审计日志</button>
+      </div>
+
+      <div class="nav-group needs-admin">
+        <div class="nav-title">系统</div>
+        <button class="nav-item" data-page="notifications"><span class="nav-icon">⌁</span>通知</button>
+        <button class="nav-item" data-page="workers"><span class="nav-icon">⬡</span>Worker</button>
+        <button class="nav-item" data-page="backups"><span class="nav-icon">↧</span>备份</button>
+        <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span>设置</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="btn ghost mobile-menu" id="mobileMenu">☰</button>
+        <div class="crumb">Script Harbor / <strong id="crumb">概览</strong></div>
+        <div class="search">
+          <span class="search-symbol">⌕</span>
+          <input placeholder="搜索脚本、任务或 Run ID">
+          <span class="shortcut">⌘ K</span>
+        </div>
+        <div class="system-pill"><span class="dot"></span>系统正常</div>
+        <select class="role-select" id="roleSelect" title="原型角色切换">
+          <option value="admin">Admin</option>
+          <option value="maintainer">Maintainer</option>
+          <option value="operator">Operator</option>
+          <option value="viewer">Viewer</option>
+        </select>
+        <button class="avatar" title="当前用户">JD</button>
+      </header>
+
+      <div class="content">
+        <section class="page active" id="page-overview" data-title="概览">
+          <div class="page-head">
+            <div>
+              <h1>早上好，John</h1>
+              <p>所有 Worker 在线。过去 24 小时有 2 次失败需要处理。</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn needs-operator" data-action="quick-run">▶ 手动运行</button>
+              <button class="btn primary needs-maintainer" data-action="new-script">＋ 新建脚本</button>
+            </div>
+          </div>
+
+          <div class="metrics">
+            <div class="card metric">
+              <div class="metric-label">今日运行</div>
+              <div class="metric-value">186</div>
+              <div class="metric-meta"><span class="up">↑ 12.4%</span> 对比昨日</div>
+            </div>
+            <div class="card metric">
+              <div class="metric-label">成功率</div>
+              <div class="metric-value">98.9%</div>
+              <div class="metric-meta">过去 24 小时</div>
+            </div>
+            <div class="card metric">
+              <div class="metric-label">运行中</div>
+              <div class="metric-value">3</div>
+              <div class="metric-meta">队列中还有 1 个</div>
+            </div>
+            <div class="card metric">
+              <div class="metric-label">失败 / 超时</div>
+              <div class="metric-value">2</div>
+              <div class="metric-meta"><span class="down">需要检查</span></div>
+            </div>
+          </div>
+
+          <div class="overview-grid">
+            <div class="stack">
+              <div class="card">
+                <div class="card-head">
+                  <h2>24 小时运行趋势</h2>
+                  <div><span class="badge brand">成功</span> <span class="badge danger">失败</span></div>
+                </div>
+                <div class="chart">
+                  <div class="chart-grid"></div>
+                  <div class="bars" id="chartBars"></div>
+                  <div class="chart-labels"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>现在</span></div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h2>最近运行</h2><button class="btn ghost small" data-page-link="runs">查看全部 →</button></div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>状态</th><th>脚本</th><th>触发</th><th>开始时间</th><th>耗时</th></tr></thead>
+                    <tbody>
+                      <tr data-open-run><td><span class="badge success">● 成功</span></td><td><strong>同步库存快照</strong><div class="sub">daily-inventory</div></td><td>定时</td><td>10:42:00</td><td>18.4s</td></tr>
+                      <tr data-open-run><td><span class="badge brand">↻ 运行中</span></td><td><strong>生成销售日报</strong><div class="sub">sales-report</div></td><td>手动 · John</td><td>10:39:12</td><td>3m 12s</td></tr>
+                      <tr data-open-run><td><span class="badge danger">× 失败</span></td><td><strong>清理临时文件</strong><div class="sub">cleanup-temp</div></td><td>定时</td><td>10:30:00</td><td>5.8s</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="stack">
+              <div class="card">
+                <div class="card-head"><h2>需要处理</h2><span class="badge danger">2 项</span></div>
+                <div class="card-body list">
+                  <div class="list-row">
+                    <div class="status-icon fail">!</div>
+                    <div class="list-main"><strong>清理临时文件连续失败</strong><small>3 次 · 最后发生于 10:30</small></div>
+                    <button class="btn ghost small" data-open-run>查看</button>
+                  </div>
+                  <div class="list-row">
+                    <div class="status-icon fail">!</div>
+                    <div class="list-main"><strong>worker-node 磁盘使用 82%</strong><small>建议清理日志或扩容</small></div>
+                    <button class="btn ghost small" data-page-link="workers">查看</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h2>即将运行</h2></div>
+                <div class="card-body list">
+                  <div class="list-row"><div class="status-icon run">P</div><div class="list-main"><strong>拉取合作方数据</strong><small>11:00 · Asia/Shanghai</small></div><span>12m</span></div>
+                  <div class="list-row"><div class="status-icon run">JS</div><div class="list-main"><strong>刷新 CDN 缓存</strong><small>11:15 · Asia/Shanghai</small></div><span>27m</span></div>
+                  <div class="list-row"><div class="status-icon run">SH</div><div class="list-main"><strong>备份配置</strong><small>12:00 · Asia/Shanghai</small></div><span>1h</span></div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h2>执行能力</h2><span class="badge success">4/4 在线</span></div>
+                <div class="card-body">
+                  <div class="list-row"><div class="list-main"><strong>默认网络策略</strong><small>Internet-only · Proxy enforced</small></div><span class="badge success">已强制</span></div>
+                  <div class="list-row"><div class="list-main"><strong>运行时</strong><small>Shell · Python · JS · TS</small></div><span class="badge success">就绪</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-scripts" data-title="脚本">
+          <div class="page-head">
+            <div><h1>脚本</h1><p>管理本地脚本、Git 来源和不可变版本。</p></div>
+            <button class="btn primary needs-maintainer" data-action="new-script">＋ 新建脚本</button>
+          </div>
+          <div class="card">
+            <div class="toolbar">
+              <input class="control grow" placeholder="搜索脚本名称、描述或标签">
+              <select class="control"><option>全部语言</option><option>Shell</option><option>Python</option><option>JavaScript</option><option>TypeScript</option></select>
+              <select class="control"><option>全部来源</option><option>本地</option><option>Git</option><option>青龙导入</option></select>
+              <select class="control"><option>全部状态</option><option>已启用</option><option>已停用</option></select>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>脚本</th><th>来源</th><th>版本</th><th>任务</th><th>最近运行</th><th>启用</th><th></th></tr></thead>
+                <tbody>
+                  <tr data-script-detail>
+                    <td><div class="name-cell"><div class="lang">PY</div><div><strong>同步库存快照</strong><div class="sub">库存 · 数据同步</div></div></div></td>
+                    <td><span class="badge info">Git</span> ops-automation</td><td>v18</td><td>2</td>
+                    <td><span class="badge success">成功</span> <span class="sub">8 分钟前</span></td><td><button class="switch on needs-maintainer"></button></td>
+                    <td><div class="actions"><button class="btn ghost small needs-operator" data-action="run">▶</button><button class="btn ghost small" data-script-detail>查看</button></div></td>
+                  </tr>
+                  <tr data-script-detail>
+                    <td><div class="name-cell"><div class="lang">TS</div><div><strong>生成销售日报</strong><div class="sub">报表 · 销售</div></div></div></td>
+                    <td><span class="badge">本地</span></td><td>v7</td><td>1</td>
+                    <td><span class="badge brand">运行中</span> <span class="sub">3 分钟前</span></td><td><button class="switch on needs-maintainer"></button></td>
+                    <td><div class="actions"><button class="btn ghost small needs-operator" data-action="run">▶</button><button class="btn ghost small" data-script-detail>查看</button></div></td>
+                  </tr>
+                  <tr data-script-detail>
+                    <td><div class="name-cell"><div class="lang">SH</div><div><strong>清理临时文件</strong><div class="sub">运维 · 清理</div></div></div></td>
+                    <td><span class="badge warning">青龙导入</span></td><td>v2</td><td>1</td>
+                    <td><span class="badge danger">失败</span> <span class="sub">20 分钟前</span></td><td><button class="switch on needs-maintainer"></button></td>
+                    <td><div class="actions"><button class="btn ghost small needs-operator" data-action="run">▶</button><button class="btn ghost small" data-script-detail>查看</button></div></td>
+                  </tr>
+                  <tr data-script-detail>
+                    <td><div class="name-cell"><div class="lang">JS</div><div><strong>刷新 CDN 缓存</strong><div class="sub">CDN · Web</div></div></div></td>
+                    <td><span class="badge info">Git</span> web-tools</td><td>v11</td><td>2</td>
+                    <td><span class="badge success">成功</span> <span class="sub">1 小时前</span></td><td><button class="switch on needs-maintainer"></button></td>
+                    <td><div class="actions"><button class="btn ghost small needs-operator" data-action="run">▶</button><button class="btn ghost small" data-script-detail>查看</button></div></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="pagination"><span>显示 1–4，共 24 个</span><div><button class="btn small" disabled>上一页</button> <button class="btn small">下一页</button></div></div>
+          </div>
+        </section>
+
+        <section class="page" id="page-script-detail" data-title="脚本 / 同步库存快照">
+          <div class="page-head">
+            <div><h1>同步库存快照</h1><p><span class="badge info">Python</span> <span class="badge">Git · ops-automation</span> <span class="badge success">已启用</span></p></div>
+            <div class="head-actions">
+              <button class="btn needs-operator" data-action="run">▶ 运行</button>
+              <button class="btn primary needs-maintainer" data-action="save-script">保存新版本</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="tabs">
+              <button class="tab active">编辑器</button><button class="tab">定时任务</button><button class="tab">版本</button><button class="tab">变量</button>
+            </div>
+            <div class="editor-layout">
+              <div class="editor">
+                <div class="code-line"><span class="line-no">1</span><span><span class="kw">import</span> os</span></div>
+                <div class="code-line"><span class="line-no">2</span><span><span class="kw">import</span> json</span></div>
+                <div class="code-line"><span class="line-no">3</span><span><span class="kw">from</span> datetime <span class="kw">import</span> datetime, timezone</span></div>
+                <div class="code-line"><span class="line-no">4</span><span></span></div>
+                <div class="code-line"><span class="line-no">5</span><span>API_URL = os.environ[<span class="str">"INVENTORY_API_URL"</span>]</span></div>
+                <div class="code-line"><span class="line-no">6</span><span>API_TOKEN = os.environ[<span class="str">"INVENTORY_API_TOKEN"</span>]</span></div>
+                <div class="code-line"><span class="line-no">7</span><span></span></div>
+                <div class="code-line"><span class="line-no">8</span><span><span class="kw">def</span> <span class="fn">main</span>():</span></div>
+                <div class="code-line"><span class="line-no">9</span><span>    started_at = datetime.now(timezone.utc)</span></div>
+                <div class="code-line"><span class="line-no">10</span><span>    <span class="fn">print</span>(<span class="str">f"snapshot started at {started_at.isoformat()}"</span>)</span></div>
+                <div class="code-line"><span class="line-no">11</span><span>    <span class="comment"># Fetch, normalize and persist the inventory snapshot.</span></span></div>
+                <div class="code-line"><span class="line-no">12</span><span>    result = sync_inventory(API_URL, API_TOKEN)</span></div>
+                <div class="code-line"><span class="line-no">13</span><span>    <span class="fn">print</span>(json.dumps(result, ensure_ascii=<span class="kw">False</span>))</span></div>
+                <div class="code-line"><span class="line-no">14</span><span></span></div>
+                <div class="code-line"><span class="line-no">15</span><span><span class="kw">if</span> __name__ == <span class="str">"__main__"</span>:</span></div>
+                <div class="code-line"><span class="line-no">16</span><span>    main()</span></div>
+              </div>
+              <aside class="editor-side">
+                <div class="info-block"><label>当前版本</label><strong>v18 · 4f2c7ab</strong><span class="sub">来自 commit c92f1a8</span></div>
+                <div class="info-block"><label>运行时</label><strong>Python 3.13</strong><span class="sub">sha256:48a2…90dc</span></div>
+                <div class="info-block"><label>来源</label><strong>ops-automation</strong><span class="sub">scripts/inventory/snapshot.py</span></div>
+                <div class="info-block"><label>变量</label><span class="badge">2 Global</span> <span class="badge">3 Script</span></div>
+                <div class="banner info">Git 来源脚本默认只读。同步仓库会创建新版本；也可 Fork 为本地脚本。</div>
+                <button class="btn needs-maintainer" style="width:100%">Fork 为本地脚本</button>
+              </aside>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-schedules" data-title="定时任务">
+          <div class="page-head">
+            <div><h1>定时任务</h1><p>管理 Cron、并发、重试和网络策略。</p></div>
+            <button class="btn primary needs-maintainer" data-action="schedule-modal">＋ 新建任务</button>
+          </div>
+          <div class="card">
+            <div class="toolbar"><input class="control grow" placeholder="搜索任务或脚本"><select class="control"><option>全部状态</option><option>已启用</option><option>已停用</option></select><select class="control"><option>全部网络</option><option>Internet</option><option>None</option><option>Internal</option></select></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>任务</th><th>Cron</th><th>下次执行</th><th>并发</th><th>网络</th><th>最近结果</th><th>启用</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td><strong>库存快照 · 每 15 分钟</strong><div class="sub">同步库存快照</div></td><td><code>*/15 * * * *</code><div class="sub">Asia/Shanghai</div></td><td>10 分钟后</td><td><span class="badge">Forbid</span></td><td><span class="badge info">Internet</span></td><td><span class="badge success">成功</span></td><td><button class="switch on needs-maintainer"></button></td><td><button class="btn ghost small">编辑</button></td></tr>
+                  <tr><td><strong>销售日报 · 每天 09:00</strong><div class="sub">生成销售日报</div></td><td><code>0 9 * * *</code><div class="sub">Asia/Shanghai</div></td><td>22 小时后</td><td><span class="badge">Forbid</span></td><td><span class="badge warning">Internal</span></td><td><span class="badge brand">运行中</span></td><td><button class="switch on needs-maintainer"></button></td><td><button class="btn ghost small">编辑</button></td></tr>
+                  <tr><td><strong>临时文件清理</strong><div class="sub">清理临时文件</div></td><td><code>0 */2 * * *</code><div class="sub">UTC</div></td><td>1 小时后</td><td><span class="badge">Replace</span></td><td><span class="badge">None</span></td><td><span class="badge danger">失败</span></td><td><button class="switch on needs-maintainer"></button></td><td><button class="btn ghost small">编辑</button></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-runs" data-title="运行记录">
+          <div class="page-head"><div><h1>运行记录</h1><p>查询运行状态、Attempt、Worker 与日志。</p></div></div>
+          <div class="card">
+            <div class="toolbar"><input class="control grow" placeholder="脚本、任务或 Run ID"><select class="control"><option>全部状态</option><option>运行中</option><option>成功</option><option>失败</option><option>超时</option></select><input type="date" class="control"></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>状态</th><th>脚本 / 任务</th><th>触发</th><th>开始</th><th>耗时</th><th>Attempt</th><th>Worker</th><th></th></tr></thead>
+                <tbody>
+                  <tr data-open-run><td><span class="badge brand">↻ 运行中</span></td><td><strong>生成销售日报</strong><div class="sub">销售日报 · 每天 09:00</div></td><td>手动 · John</td><td>10:39:12</td><td>3m 12s</td><td>1 / 3</td><td>worker-node</td><td><button class="btn ghost small">日志</button></td></tr>
+                  <tr data-open-run><td><span class="badge success">● 成功</span></td><td><strong>同步库存快照</strong><div class="sub">每 15 分钟</div></td><td>定时</td><td>10:30:00</td><td>18.4s</td><td>1 / 3</td><td>worker-python</td><td><button class="btn ghost small">详情</button></td></tr>
+                  <tr data-open-run><td><span class="badge danger">× 失败</span></td><td><strong>清理临时文件</strong><div class="sub">每 2 小时</div></td><td>定时</td><td>10:30:00</td><td>5.8s</td><td>3 / 3</td><td>worker-shell</td><td><button class="btn ghost small">详情</button></td></tr>
+                  <tr data-open-run><td><span class="badge warning">◷ 超时</span></td><td><strong>同步合作方账单</strong><div class="sub">每天 03:00</div></td><td>定时</td><td>03:00:00</td><td>30m</td><td>2 / 2</td><td>worker-python</td><td><button class="btn ghost small">详情</button></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-run-detail" data-title="运行记录 / Run 01J2…">
+          <div class="page-head">
+            <div><h1>生成销售日报</h1><p><span class="badge brand" id="runStatusBadge">↻ 运行中</span> Run 01J2XK8G4KQPGG9X6FTH83A4VW</p></div>
+            <div class="head-actions"><button class="btn danger needs-operator" id="cancelRun">停止运行</button><button class="btn needs-operator" id="retryRun" style="display:none">↻ 重试</button></div>
+          </div>
+          <div class="card run-layout">
+            <aside class="run-meta">
+              <div class="meta-row"><span>状态</span><strong id="runStatusText">运行中</strong></div>
+              <div class="meta-row"><span>脚本版本</span><strong>生成销售日报 · v7</strong></div>
+              <div class="meta-row"><span>触发</span><strong>手动 · John Doe</strong></div>
+              <div class="meta-row"><span>Worker</span><strong>worker-node</strong><div class="sub">Dedicated · v0.1.0</div></div>
+              <div class="meta-row"><span>运行时</span><strong>Node.js 24 LTS</strong><code>sha256:7da3…b912</code></div>
+              <div class="meta-row"><span>网络</span><span class="badge info">Internet-only</span></div>
+              <div class="meta-row"><span>开始时间</span><strong>2026-07-13 10:39:12</strong></div>
+              <div class="meta-row"><span>Attempt</span><strong>1 / 3</strong></div>
+              <div class="meta-row"><span>Run ID</span><code>01J2XK8G4KQPGG9X6FTH83A4VW</code></div>
+            </aside>
+            <div class="log-panel">
+              <div class="log-toolbar"><strong>实时日志</strong><span class="badge success" id="liveBadge">● LIVE</span><span style="flex:1"></span><input class="control" placeholder="搜索日志"><button class="btn small">下载</button></div>
+              <div class="log" id="logOutput"><span class="time">10:39:12.084</span> worker claimed run, attempt=1
+<span class="time">10:39:12.412</span> runtime node:24@sha256:7da3...b912
+<span class="time">10:39:12.731</span> network policy internet-only enforced via egress proxy
+<span class="time">10:39:13.118</span> loading sales sources...
+<span class="time">10:39:13.806</span> connected to report database
+<span class="time">10:39:14.332</span> fetched 12,842 order rows
+<span class="time">10:39:15.040</span> aggregating daily metrics...
+</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-environment" data-title="环境变量">
+          <div class="page-head"><div><h1>环境变量</h1><p>变量统一加密；秘密值不可回显。</p></div><button class="btn primary needs-maintainer" data-action="env-modal">＋ 新建变量</button></div>
+          <div class="card">
+            <div class="tabs"><button class="tab active">Global · 6</button><button class="tab">Script · 12</button><button class="tab">Schedule · 4</button></div>
+            <div class="toolbar"><input class="control grow" placeholder="搜索变量名称"><select class="control"><option>全部状态</option><option>已启用</option><option>已停用</option></select></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>名称</th><th>Scope</th><th>值</th><th>类型</th><th>更新时间</th><th>启用</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td><strong>INVENTORY_API_TOKEN</strong></td><td><span class="badge">Global</span></td><td><code>••••••••••••</code></td><td><span class="badge warning">Secret</span></td><td>John · 2 天前</td><td><button class="switch on needs-maintainer"></button></td><td><button class="btn ghost small needs-maintainer" data-action="env-modal">替换</button></td></tr>
+                  <tr><td><strong>INVENTORY_API_URL</strong></td><td><span class="badge">Global</span></td><td><code>••••••••••••</code></td><td><span class="badge">Variable</span></td><td>Alice · 5 天前</td><td><button class="switch on needs-maintainer"></button></td><td><button class="btn ghost small needs-maintainer" data-action="env-modal">编辑</button></td></tr>
+                  <tr><td><strong>REPORT_TIMEZONE</strong></td><td><span class="badge">Global</span></td><td><code>••••••••••••</code></td><td><span class="badge">Variable</span></td><td>John · 8 天前</td><td><button class="switch on needs-maintainer"></button></td><td><button class="btn ghost small needs-maintainer" data-action="env-modal">编辑</button></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-repositories" data-title="Git 仓库">
+          <div class="page-head"><div><h1>Git 仓库</h1><p>公共仓库、HTTPS Token 与 SSH Deploy Key。</p></div><button class="btn primary needs-maintainer" data-action="repo-modal">＋ 添加仓库</button></div>
+          <div class="banner success">SSH Host Key 校验已启用。所有仓库凭据均已加密且不可回显。</div>
+          <div class="card">
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>仓库</th><th>分支</th><th>认证</th><th>脚本</th><th>最近同步</th><th>状态</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td><strong>ops-automation</strong><div class="sub">github.com/acme/ops-automation</div></td><td><code>main</code></td><td><span class="badge warning">SSH Deploy Key</span></td><td>14</td><td>c92f1a8 · 8 分钟前</td><td><span class="badge success">已同步</span></td><td><button class="btn small needs-maintainer" data-action="sync">立即同步</button></td></tr>
+                  <tr><td><strong>web-tools</strong><div class="sub">gitlab.acme.local/web/tools</div></td><td><code>production</code></td><td><span class="badge info">HTTPS Token</span></td><td>8</td><td>aa83d40 · 1 小时前</td><td><span class="badge success">已同步</span></td><td><button class="btn small needs-maintainer" data-action="sync">立即同步</button></td></tr>
+                  <tr><td><strong>public-examples</strong><div class="sub">github.com/acme/examples</div></td><td><code>main</code></td><td><span class="badge">Public</span></td><td>2</td><td>18d93cc · 昨天</td><td><span class="badge warning">有更新</span></td><td><button class="btn small needs-maintainer" data-action="sync">同步</button></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-imports" data-title="青龙迁移">
+          <div class="page-head"><div><h1>青龙迁移</h1><p>先分析和 Dry-run，再在单个事务中导入。</p></div></div>
+          <div class="card">
+            <div class="card-body">
+              <div class="stepper" id="importStepper">
+                <div class="step active" data-step="1">上传</div><div class="step" data-step="2">分析</div><div class="step" data-step="3">检查报告</div><div class="step" data-step="4">应用</div>
+              </div>
+              <div id="importUpload">
+                <div class="upload"><div style="font-size:30px">⇧</div><strong>拖放青龙导出包到这里</strong><p>支持 .zip，最大 200 MB；不会导入用户、Session 和历史日志。</p><button class="btn primary" id="analyzeImport">选择示例并分析</button></div>
+              </div>
+              <div id="importReport" style="display:none">
+                <div class="banner success">分析完成：发现 18 个脚本、14 个任务、32 个环境变量；3 项需要调整。</div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th></th><th>对象</th><th>类型</th><th>结果</th><th>说明</th></tr></thead>
+                    <tbody>
+                      <tr><td><input type="checkbox" checked></td><td><strong>ql_inventory_snapshot</strong></td><td>Python</td><td><span class="badge success">可导入</span></td><td>将创建 Script + Schedule</td></tr>
+                      <tr><td><input type="checkbox" checked></td><td><strong>daily_sales_report</strong></td><td>TypeScript</td><td><span class="badge warning">需调整</span></td><td>6 段 Cron 将保留秒字段</td></tr>
+                      <tr><td><input type="checkbox"></td><td><strong>legacy_notify_plugin</strong></td><td>Plugin</td><td><span class="badge danger">不支持</span></td><td>青龙内部插件不会导入</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:9px;margin-top:18px"><button class="btn">下载报告</button><button class="btn primary" id="applyImport">应用选中项目</button></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-users" data-title="用户">
+          <div class="page-head"><div><h1>用户</h1><p>管理团队成员、角色、状态和 Session。</p></div><button class="btn primary needs-admin" data-action="user-modal">＋ 创建用户</button></div>
+          <div class="card">
+            <div class="toolbar"><input class="control grow" placeholder="搜索用户名、显示名或邮箱"><select class="control"><option>全部角色</option><option>Admin</option><option>Maintainer</option><option>Operator</option><option>Viewer</option></select></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>用户</th><th>角色</th><th>状态</th><th>最后登录</th><th>Session</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td><div class="name-cell"><div class="avatar">JD</div><div><strong>John Doe</strong><div class="sub">john · john@acme.test</div></div></div></td><td><span class="badge brand">Admin</span></td><td><span class="badge success">正常</span></td><td>刚刚</td><td>2</td><td><button class="btn ghost small">编辑</button></td></tr>
+                  <tr><td><div class="name-cell"><div class="avatar">AL</div><div><strong>Alice Li</strong><div class="sub">alice · alice@acme.test</div></div></div></td><td><span class="badge info">Maintainer</span></td><td><span class="badge success">正常</span></td><td>12 分钟前</td><td>1</td><td><button class="btn ghost small">编辑</button></td></tr>
+                  <tr><td><div class="name-cell"><div class="avatar">WC</div><div><strong>Wei Chen</strong><div class="sub">wei · wei@acme.test</div></div></div></td><td><span class="badge">Operator</span></td><td><span class="badge success">正常</span></td><td>昨天</td><td>1</td><td><button class="btn ghost small">编辑</button></td></tr>
+                  <tr><td><div class="name-cell"><div class="avatar">MK</div><div><strong>Mika Kim</strong><div class="sub">mika · mika@acme.test</div></div></div></td><td><span class="badge">Viewer</span></td><td><span class="badge warning">已停用</span></td><td>18 天前</td><td>0</td><td><button class="btn ghost small">编辑</button></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-roles" data-title="角色">
+          <div class="page-head"><div><h1>角色与权限</h1><p>预置角色可调整权限，但系统始终保留至少一个 Admin。</p></div><button class="btn primary needs-admin" data-action="toast">保存权限</button></div>
+          <div class="role-cards">
+            <div class="card role-card"><strong>Admin</strong><p>全部系统、团队和资源权限。</p><span class="badge brand">1 用户</span></div>
+            <div class="card role-card"><strong>Maintainer</strong><p>管理脚本、任务、仓库和秘密。</p><span class="badge info">2 用户</span></div>
+            <div class="card role-card"><strong>Operator</strong><p>运行、取消并查看日志。</p><span class="badge">4 用户</span></div>
+            <div class="card role-card"><strong>Viewer</strong><p>只读查看资源和运行结果。</p><span class="badge">3 用户</span></div>
+          </div>
+          <div class="card table-wrap">
+            <table class="permission-matrix">
+              <thead><tr><th>权限</th><th>Admin</th><th>Maintainer</th><th>Operator</th><th>Viewer</th></tr></thead>
+              <tbody>
+                <tr><td><strong>scripts.read</strong><div class="sub">查看脚本</div></td><td class="check">✓</td><td class="check">✓</td><td class="check">✓</td><td class="check">✓</td></tr>
+                <tr><td><strong>scripts.write</strong><div class="sub">创建和修改脚本</div></td><td class="check">✓</td><td class="check">✓</td><td class="dash">—</td><td class="dash">—</td></tr>
+                <tr><td><strong>runs.start</strong><div class="sub">手动运行和重试</div></td><td class="check">✓</td><td class="check">✓</td><td class="check">✓</td><td class="dash">—</td></tr>
+                <tr><td><strong>secrets.write</strong><div class="sub">创建和替换秘密</div></td><td class="check">✓</td><td class="check">✓</td><td class="dash">—</td><td class="dash">—</td></tr>
+                <tr><td><strong>users.manage</strong><div class="sub">用户管理</div></td><td class="check">✓</td><td class="dash">—</td><td class="dash">—</td><td class="dash">—</td></tr>
+                <tr><td><strong>audit.read</strong><div class="sub">读取和导出审计</div></td><td class="check">✓</td><td class="dash">—</td><td class="dash">—</td><td class="dash">—</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="page" id="page-audit" data-title="审计日志">
+          <div class="page-head"><div><h1>审计日志</h1><p>追加写入、字段脱敏并使用事件 Hash 链。</p></div><button class="btn needs-admin">导出筛选结果</button></div>
+          <div class="card">
+            <div class="toolbar"><input class="control grow" placeholder="动作、对象或 Request ID"><select class="control"><option>全部结果</option><option>成功</option><option>失败</option><option>拒绝</option></select><input type="date" class="control"></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>结果</th><th>来源 IP</th><th>Request ID</th></tr></thead>
+                <tbody>
+                  <tr><td>10:48:22</td><td>John Doe</td><td><code>run.start</code></td><td>生成销售日报</td><td><span class="badge success">成功</span></td><td>10.20.1.18</td><td><code>req_7bx…</code></td></tr>
+                  <tr><td>10:40:06</td><td>Alice Li</td><td><code>repository.sync</code></td><td>ops-automation</td><td><span class="badge success">成功</span></td><td>10.20.1.21</td><td><code>req_59q…</code></td></tr>
+                  <tr><td>10:18:40</td><td>Wei Chen</td><td><code>script.update</code></td><td>清理临时文件</td><td><span class="badge danger">拒绝</span></td><td>10.20.1.44</td><td><code>req_d11…</code></td></tr>
+                  <tr><td>09:58:13</td><td>System</td><td><code>worker.offline</code></td><td>worker-node</td><td><span class="badge warning">失败</span></td><td>—</td><td><code>sys_2de…</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-notifications" data-title="通知">
+          <div class="page-head"><div><h1>通知</h1><p>配置系统级通知通道；秘密配置提交后不可回显。</p></div><button class="btn primary needs-admin" data-action="notification-modal">＋ 添加通道</button></div>
+          <div class="card">
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>通道</th><th>类型</th><th>触发事件</th><th>最近投递</th><th>状态</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td><strong>运维告警群</strong><div class="sub">Webhook 已配置 · 不可回显</div></td><td><span class="badge info">Webhook</span></td><td>失败、超时、Worker 离线</td><td><span class="badge success">成功</span> 8 分钟前</td><td><button class="switch on needs-admin"></button></td><td><button class="btn small needs-admin" data-action="test-notification">发送测试</button></td></tr>
+                  <tr><td><strong>事件归档</strong><div class="sub">Webhook Secret 已配置</div></td><td><span class="badge info">Webhook</span></td><td>连续失败、备份失败</td><td><span class="badge success">成功</span> 昨天</td><td><button class="switch on needs-admin"></button></td><td><button class="btn small needs-admin" data-action="test-notification">发送测试</button></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-workers" data-title="Worker">
+          <div class="page-head"><div><h1>Worker</h1><p>运行时、并发、心跳与网络强制能力。</p></div><button class="btn needs-admin">刷新能力</button></div>
+          <div class="banner info">当前使用 portable Profile。Internet-only 通过受控 Egress Proxy 强制；Per-run OCI 未启用。</div>
+          <div class="worker-grid">
+            <div class="card worker"><div class="worker-top"><h3>worker-shell</h3><span class="badge success">● 在线</span></div><p class="sub">Shell · Dedicated · v0.1.0</p><div class="list-row"><div class="list-main"><strong>并发</strong><small>1 / 4</small></div><strong>25%</strong></div><div class="progress"><span style="width:25%"></span></div><div style="margin-top:14px"><span class="badge">None</span> <span class="badge info">Internet</span></div></div>
+            <div class="card worker"><div class="worker-top"><h3>worker-python</h3><span class="badge success">● 在线</span></div><p class="sub">Python 3.13 · Dedicated · v0.1.0</p><div class="list-row"><div class="list-main"><strong>并发</strong><small>2 / 4</small></div><strong>50%</strong></div><div class="progress"><span style="width:50%"></span></div><div style="margin-top:14px"><span class="badge">None</span> <span class="badge info">Internet</span> <span class="badge warning">Internal</span></div></div>
+            <div class="card worker"><div class="worker-top"><h3>worker-node</h3><span class="badge success">● 在线</span></div><p class="sub">Node 24 · JS/TS · v0.1.0</p><div class="list-row"><div class="list-main"><strong>并发</strong><small>3 / 4</small></div><strong>75%</strong></div><div class="progress"><span style="width:75%"></span></div><div style="margin-top:14px"><span class="badge">None</span> <span class="badge info">Internet</span></div></div>
+          </div>
+        </section>
+
+        <section class="page" id="page-backups" data-title="备份">
+          <div class="page-head"><div><h1>备份</h1><p>备份 SQLite、配置和密钥版本元数据；恢复通过 CLI 执行。</p></div><button class="btn primary needs-admin" data-action="create-backup">创建备份</button></div>
+          <div class="banner info">Web 管理端不直接执行恢复。下载并校验备份后，使用维护模式 CLI 恢复。</div>
+          <div class="card">
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>创建时间</th><th>类型</th><th>Schema</th><th>大小</th><th>校验</th><th>状态</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td>今天 03:00</td><td>自动</td><td>v12</td><td>84.2 MB</td><td><code>sha256:8c2a…</code></td><td><span class="badge success">可用</span></td><td><button class="btn small">下载</button></td></tr>
+                  <tr><td>昨天 03:00</td><td>自动</td><td>v12</td><td>82.7 MB</td><td><code>sha256:63fe…</code></td><td><span class="badge success">可用</span></td><td><button class="btn small">下载</button></td></tr>
+                  <tr><td>07-11 16:42</td><td>迁移前</td><td>v12</td><td>81.9 MB</td><td><code>sha256:cc91…</code></td><td><span class="badge success">可用</span></td><td><button class="btn small">下载</button></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="page" id="page-settings" data-title="系统设置">
+          <div class="page-head"><div><h1>系统设置</h1><p>部署能力、安全基线、保留策略和系统信息。</p></div><button class="btn primary needs-admin" data-action="toast">保存设置</button></div>
+          <div class="overview-grid">
+            <div class="stack">
+              <div class="card">
+                <div class="card-head"><h2>保留策略</h2></div>
+                <div class="card-body form-grid">
+                  <div class="field"><label>Run 元数据</label><input value="180"><small>天</small></div>
+                  <div class="field"><label>日志文件</label><input value="30"><small>天</small></div>
+                  <div class="field"><label>同步历史</label><input value="90"><small>天</small></div>
+                  <div class="field"><label>审计事件</label><input value="MVP 永久保留" disabled><small>不可配置或删除</small></div>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h2>安全</h2></div>
+                <div class="card-body">
+                  <div class="list-row"><div class="list-main"><strong>CSRF 防护</strong><small>Cookie Session + X-CSRF-Token</small></div><span class="badge success">启用</span></div>
+                  <div class="list-row"><div class="list-main"><strong>秘密加密</strong><small>AEAD · Key version 2</small></div><span class="badge success">正常</span></div>
+                  <div class="list-row"><div class="list-main"><strong>SSH Host Key</strong><small>严格校验，禁止自动信任</small></div><span class="badge success">启用</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="stack">
+              <div class="card">
+                <div class="card-head"><h2>部署能力</h2><span class="badge info">portable</span></div>
+                <div class="card-body">
+                  <div class="list-row"><div class="list-main"><strong>架构</strong><small>linux / amd64</small></div><span>就绪</span></div>
+                  <div class="list-row"><div class="list-main"><strong>Internet-only</strong><small>Controlled egress proxy</small></div><span class="badge success">可强制</span></div>
+                  <div class="list-row"><div class="list-main"><strong>Internal allowlist</strong><small>按 Worker 能力授权</small></div><span class="badge warning">部分</span></div>
+                  <div class="list-row"><div class="list-main"><strong>Per-run OCI</strong><small>Rootless Podman</small></div><span class="badge">未启用</span></div>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-head"><h2>版本</h2></div>
+                <div class="card-body">
+                  <div class="meta-row"><span>控制面</span><strong>0.1.0-dev</strong></div>
+                  <div class="meta-row"><span>数据库 Schema</span><strong>12</strong></div>
+                  <div class="meta-row"><span>SQLite</span><strong>3.46</strong></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="genericModal">
+    <div class="modal">
+      <div class="modal-head"><h2 id="modalTitle">新建脚本</h2><button class="btn ghost" data-close-modal>×</button></div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-foot"><button class="btn" data-close-modal>取消</button><button class="btn primary" id="modalSubmit">保存</button></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"><strong>✓</strong><span id="toastText">操作已完成</span></div>
+
+  <script>
+    const pages = [...document.querySelectorAll(".page")];
+    const navItems = [...document.querySelectorAll(".nav-item")];
+    const crumb = document.getElementById("crumb");
+    const sidebar = document.getElementById("sidebar");
+    const roleSelect = document.getElementById("roleSelect");
+    const modal = document.getElementById("genericModal");
+    const modalTitle = document.getElementById("modalTitle");
+    const modalBody = document.getElementById("modalBody");
+    const toast = document.getElementById("toast");
+    const toastText = document.getElementById("toastText");
+    let logTimer;
+
+    function showPage(name) {
+      clearInterval(logTimer);
+      pages.forEach(page => page.classList.toggle("active", page.id === `page-${name}`));
+      navItems.forEach(item => item.classList.toggle("active", item.dataset.page === name));
+      const page = document.getElementById(`page-${name}`);
+      crumb.textContent = page ? page.dataset.title : name;
+      sidebar.classList.remove("open");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (name === "run-detail") startLogStream();
+    }
+
+    function showToast(message) {
+      toastText.textContent = message;
+      toast.classList.add("show");
+      setTimeout(() => toast.classList.remove("show"), 2400);
+    }
+
+    function openModal(kind) {
+      const forms = {
+        "new-script": {
+          title: "新建脚本",
+          body: `
+            <div class="form-grid">
+              <div class="field full"><label>名称</label><input placeholder="例如：同步库存快照"></div>
+              <div class="field"><label>语言</label><select><option>Python</option><option>Shell</option><option>JavaScript</option><option>TypeScript</option></select></div>
+              <div class="field"><label>运行时</label><select><option>Python 3.13 · default</option></select></div>
+              <div class="field full"><label>描述</label><textarea placeholder="说明用途、负责人和依赖"></textarea></div>
+              <div class="field full"><label>初始内容</label><textarea style="font-family:monospace" placeholder="# Your script"></textarea></div>
+            </div>`
+        },
+        "schedule-modal": {
+          title: "新建定时任务",
+          body: `
+            <div class="form-grid">
+              <div class="field full"><label>脚本</label><select><option>同步库存快照</option><option>生成销售日报</option></select></div>
+              <div class="field"><label>任务名称</label><input value="库存快照 · 每 15 分钟"></div>
+              <div class="field"><label>时区</label><select><option>Asia/Shanghai</option><option>UTC</option></select></div>
+              <div class="field"><label>Cron</label><input value="*/15 * * * *"><small>每 15 分钟</small></div>
+              <div class="field"><label>并发策略</label><select><option>Forbid</option><option>Allow</option><option>Replace</option></select></div>
+              <div class="field"><label>网络</label><select><option>Internet-only</option><option>None</option><option>Internal allowlist</option></select></div>
+              <div class="field"><label>超时</label><input value="3600"><small>秒</small></div>
+              <div class="field full"><div class="banner success">当前 Worker 可强制执行 Internet-only 网络策略。</div></div>
+            </div>`
+        },
+        "env-modal": {
+          title: "创建或替换变量",
+          body: `
+            <div class="banner info">秘密值提交后不可回显。编辑已有秘密时，留空表示保持原值。</div>
+            <div class="form-grid">
+              <div class="field"><label>Scope</label><select><option>Global</option><option>Script</option><option>Schedule</option></select></div>
+              <div class="field"><label>名称</label><input value="INVENTORY_API_TOKEN"></div>
+              <div class="field full"><label>新值</label><input type="password" placeholder="留空保持原值"></div>
+              <div class="field"><label>类型</label><select><option>Secret</option><option>Variable</option></select></div>
+              <div class="field"><label>状态</label><select><option>启用</option><option>停用</option></select></div>
+            </div>`
+        },
+        "repo-modal": {
+          title: "添加 Git 仓库",
+          body: `
+            <div class="form-grid">
+              <div class="field full"><label>Remote URL</label><input value="git@github.com:acme/automation.git"></div>
+              <div class="field"><label>分支</label><input value="main"></div>
+              <div class="field"><label>认证</label><select><option>SSH Deploy Key</option><option>HTTPS Token</option><option>Public</option></select></div>
+              <div class="field full"><label>SSH Host 指纹</label><input value="SHA256:AbCdEf..."><small>必须与仓库提供方公布的指纹一致</small></div>
+              <div class="field full"><label>私钥</label><textarea placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></div>
+              <div class="field full"><label>文件后缀</label><input value="sh, py, js, ts"></div>
+            </div>`
+        },
+        "user-modal": {
+          title: "创建用户",
+          body: `
+            <div class="form-grid">
+              <div class="field"><label>用户名</label><input placeholder="alice"></div>
+              <div class="field"><label>显示名</label><input placeholder="Alice Li"></div>
+              <div class="field full"><label>邮箱</label><input type="email" placeholder="alice@acme.test"></div>
+              <div class="field"><label>角色</label><select><option>Viewer</option><option>Operator</option><option>Maintainer</option><option>Admin</option></select></div>
+              <div class="field"><label>临时密码</label><input type="password" value="Temporary-Password-2026"></div>
+            </div>`
+        },
+        "notification-modal": {
+          title: "添加通知通道",
+          body: `
+            <div class="banner info">Webhook URL、Token 和 SMTP 密码提交后不可回显。</div>
+            <div class="form-grid">
+              <div class="field"><label>名称</label><input value="运维告警群"></div>
+              <div class="field"><label>类型</label><select><option>Webhook</option></select></div>
+              <div class="field full"><label>Webhook URL</label><input type="password" placeholder="https://hooks.example.test/..."></div>
+              <div class="field full"><label>触发事件</label><input value="run.failed, run.timed_out, worker.offline"></div>
+            </div>`
+        },
+        "quick-run": {
+          title: "手动运行脚本",
+          body: `
+            <div class="form-grid">
+              <div class="field full"><label>脚本</label><select><option>生成销售日报</option><option>同步库存快照</option><option>清理临时文件</option></select></div>
+              <div class="field"><label>网络</label><select><option>Internet-only</option><option>None</option><option>Internal</option></select></div>
+              <div class="field"><label>运行时</label><select><option>使用脚本默认设置</option></select></div>
+              <div class="field full"><label>参数</label><input placeholder="--date 2026-07-13"></div>
+            </div>`
+        }
+      };
+      const form = forms[kind] || forms["new-script"];
+      modalTitle.textContent = form.title;
+      modalBody.innerHTML = form.body;
+      modal.classList.add("open");
+    }
+
+    function closeModal() { modal.classList.remove("open"); }
+
+    function applyRole(role) {
+      const rank = { viewer: 0, operator: 1, maintainer: 2, admin: 3 }[role];
+      document.querySelectorAll(".needs-operator").forEach(el => el.classList.toggle("role-hidden", rank < 1));
+      document.querySelectorAll(".needs-maintainer").forEach(el => el.classList.toggle("role-hidden", rank < 2));
+      document.querySelectorAll(".needs-admin").forEach(el => el.classList.toggle("role-hidden", rank < 3));
+      const activeNav = document.querySelector(".nav-item.active");
+      if (activeNav && activeNav.classList.contains("role-hidden")) showPage("overview");
+      showToast(`已切换为 ${role[0].toUpperCase() + role.slice(1)} 视图`);
+    }
+
+    function startLogStream() {
+      const output = document.getElementById("logOutput");
+      const lines = [
+        ['10:39:16.140', 'calculating conversion funnel...'],
+        ['10:39:17.822', 'rendering report sections: 6/6'],
+        ['10:39:18.104', 'uploading report artifact...'],
+        ['10:39:19.442', 'artifact uploaded: reports/2026-07-13.html'],
+        ['10:39:19.918', 'notification webhook queued'],
+        ['10:39:20.021', 'run completed successfully']
+      ];
+      let index = 0;
+      logTimer = setInterval(() => {
+        if (index >= lines.length) {
+          clearInterval(logTimer);
+          document.getElementById("runStatusBadge").className = "badge success";
+          document.getElementById("runStatusBadge").textContent = "● 成功";
+          document.getElementById("runStatusText").textContent = "成功";
+          document.getElementById("liveBadge").textContent = "完成";
+          document.getElementById("cancelRun").style.display = "none";
+          document.getElementById("retryRun").style.display = "";
+          return;
+        }
+        output.innerHTML += `\n<span class="time">${lines[index][0]}</span> ${lines[index][1]}`;
+        output.scrollTop = output.scrollHeight;
+        index++;
+      }, 900);
+    }
+
+    function buildChart() {
+      const values = [35,42,30,52,47,60,58,66,71,63,75,82,70,76,86,78,68,72,80,88,74,67,79,84];
+      document.getElementById("chartBars").innerHTML = values.map((v, i) =>
+        `<div class="bar-group"><div class="bar ok" style="height:${v}%"></div><div class="bar fail" style="height:${i % 7 === 0 ? 13 : 4}%"></div></div>`
+      ).join("");
+    }
+
+    navItems.forEach(item => item.addEventListener("click", () => showPage(item.dataset.page)));
+    document.querySelectorAll("[data-page-link]").forEach(item => item.addEventListener("click", () => showPage(item.dataset.pageLink)));
+    document.querySelectorAll("[data-open-run]").forEach(item => item.addEventListener("click", () => showPage("run-detail")));
+    document.querySelectorAll("[data-script-detail]").forEach(item => item.addEventListener("click", event => {
+      if (!event.target.closest("button")) showPage("script-detail");
+      else if (event.target.closest("[data-script-detail]")) showPage("script-detail");
+    }));
+    document.querySelectorAll("[data-action]").forEach(item => item.addEventListener("click", event => {
+      event.stopPropagation();
+      const action = item.dataset.action;
+      if (["new-script", "schedule-modal", "env-modal", "repo-modal", "user-modal", "notification-modal", "quick-run"].includes(action)) openModal(action);
+      else if (action === "run") showPage("run-detail");
+      else if (action === "sync") showToast("仓库同步已进入队列");
+      else if (action === "test-notification") showToast("测试通知已进入发送队列");
+      else if (action === "create-backup") showToast("备份任务已进入队列");
+      else if (action === "save-script") showToast("已创建脚本版本 v19");
+      else showToast("设置已保存");
+    }));
+    document.querySelectorAll(".switch").forEach(item => item.addEventListener("click", () => {
+      item.classList.toggle("on");
+      showToast(item.classList.contains("on") ? "已启用" : "已停用");
+    }));
+    document.querySelectorAll("[data-close-modal]").forEach(item => item.addEventListener("click", closeModal));
+    modal.addEventListener("click", event => { if (event.target === modal) closeModal(); });
+    document.getElementById("modalSubmit").addEventListener("click", () => { closeModal(); showToast("原型操作已保存"); });
+    document.getElementById("mobileMenu").addEventListener("click", () => sidebar.classList.toggle("open"));
+    roleSelect.addEventListener("change", () => applyRole(roleSelect.value));
+
+    document.getElementById("cancelRun").addEventListener("click", () => {
+      clearInterval(logTimer);
+      document.getElementById("logOutput").innerHTML += `\n<span class="time">10:39:18.400</span> <span class="warn">cancel requested by John Doe</span>\n<span class="time">10:39:18.681</span> process group terminated`;
+      document.getElementById("runStatusBadge").className = "badge warning";
+      document.getElementById("runStatusBadge").textContent = "■ 已取消";
+      document.getElementById("runStatusText").textContent = "已取消";
+      document.getElementById("liveBadge").textContent = "已停止";
+      document.getElementById("cancelRun").style.display = "none";
+      document.getElementById("retryRun").style.display = "";
+      showToast("取消请求已执行");
+    });
+    document.getElementById("retryRun").addEventListener("click", () => {
+      showToast("Retry Run 已进入队列");
+      showPage("runs");
+    });
+
+    document.getElementById("analyzeImport").addEventListener("click", () => {
+      const steps = [...document.querySelectorAll("#importStepper .step")];
+      steps[0].className = "step done";
+      steps[1].className = "step active";
+      showToast("正在分析导出包…");
+      setTimeout(() => {
+        steps[1].className = "step done";
+        steps[2].className = "step active";
+        document.getElementById("importUpload").style.display = "none";
+        document.getElementById("importReport").style.display = "";
+      }, 850);
+    });
+    document.getElementById("applyImport").addEventListener("click", () => {
+      const steps = [...document.querySelectorAll("#importStepper .step")];
+      steps[2].className = "step done";
+      steps[3].className = "step active";
+      showToast("已创建自动备份，正在应用导入");
+      setTimeout(() => {
+        steps[3].className = "step done";
+        showToast("导入完成：17 个脚本，14 个任务");
+      }, 1000);
+    });
+
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape") closeModal();
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        document.querySelector(".search input")?.focus();
+      }
+    });
+
+    buildChart();
+    applyRole("admin");
+  </script>
+</body>
+</html>

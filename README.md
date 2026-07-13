@@ -85,6 +85,9 @@ docker compose up --build
 管理端和 API 通过 `http://127.0.0.1:8080` 暴露。Worker 只连接内部 Control
 Network；未挂载 Docker Socket。
 
+Compose 默认只发布到 `127.0.0.1`。`PANEL_BIND_ADDRESS` 可覆盖该地址，但当前 Spike
+缺少完整认证和执行隔离，不应直接暴露到不可信网络。
+
 ## API
 
 公开的 Spike Endpoint：
@@ -113,6 +116,18 @@ make check
 ```
 
 该命令执行 Rust 格式、Clippy、测试，以及前端 Audit、Lint、类型检查、测试和构建。
+
+仅校验文档、OpenAPI 和契约规则：
+
+```bash
+make docs-check
+```
+
+## 设计与部署文档
+
+`docs/design/openapi.yaml` 是目标 MVP Contract，不代表当前 Spike 已实现其中全部接口。
+文档入口见 [`docs/README.md`](docs/README.md)，包括数据库/页面设计、离线原型、
+配置参考、生产与反向代理基线、备份恢复升级 Runbook，以及 amd64/arm64 构建指导。
 
 ## 下一阶段
 
