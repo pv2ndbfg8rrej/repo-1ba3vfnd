@@ -10,11 +10,17 @@ services:
       PANEL_BOOTSTRAP_WORKER_NAME: portable-worker
       PANEL_DATABASE_URL: sqlite:///data/panel.db
       PANEL_INTERNAL_TOKEN: ${PANEL_INTERNAL_TOKEN:?set PANEL_INTERNAL_TOKEN in .env}
+      PANEL_SETUP_TOKEN_FILE: /run/secrets/panel_setup_token
+      PANEL_MASTER_KEY_FILE: /run/secrets/panel_master_keys
+      PANEL_COOKIE_SECURE: ${PANEL_COOKIE_SECURE:-true}
       RUST_LOG: ${RUST_LOG:-panel_api=info,tower_http=info}
     ports:
-      - "8080:8080"
+      - "${PANEL_BIND_ADDRESS:-127.0.0.1}:${PANEL_PORT:-8080}:8080"
     volumes:
       - panel-data:/data
+    secrets:
+      - panel_setup_token
+      - panel_master_keys
     networks:
       - ingress
       - control
@@ -62,3 +68,9 @@ networks:
 
 volumes:
   panel-data:
+
+secrets:
+  panel_setup_token:
+    file: ${PANEL_SETUP_TOKEN_SOURCE_FILE:?set PANEL_SETUP_TOKEN_SOURCE_FILE in .env}
+  panel_master_keys:
+    file: ${PANEL_MASTER_KEY_SOURCE_FILE:?set PANEL_MASTER_KEY_SOURCE_FILE in .env}

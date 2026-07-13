@@ -3,6 +3,90 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod security;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Permission {
+    UsersManage,
+    RolesManage,
+    ScriptsRead,
+    ScriptsWrite,
+    SchedulesRead,
+    SchedulesWrite,
+    RunsRead,
+    RunsStart,
+    RunsCancel,
+    EnvRead,
+    EnvWrite,
+    SecretsWrite,
+    SourcesRead,
+    SourcesWrite,
+    SourcesSync,
+    AuditRead,
+    SettingsManage,
+    BackupsManage,
+    ImportsManage,
+}
+
+impl Permission {
+    pub const ALL: [Self; 19] = [
+        Self::UsersManage,
+        Self::RolesManage,
+        Self::ScriptsRead,
+        Self::ScriptsWrite,
+        Self::SchedulesRead,
+        Self::SchedulesWrite,
+        Self::RunsRead,
+        Self::RunsStart,
+        Self::RunsCancel,
+        Self::EnvRead,
+        Self::EnvWrite,
+        Self::SecretsWrite,
+        Self::SourcesRead,
+        Self::SourcesWrite,
+        Self::SourcesSync,
+        Self::AuditRead,
+        Self::SettingsManage,
+        Self::BackupsManage,
+        Self::ImportsManage,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UsersManage => "users.manage",
+            Self::RolesManage => "roles.manage",
+            Self::ScriptsRead => "scripts.read",
+            Self::ScriptsWrite => "scripts.write",
+            Self::SchedulesRead => "schedules.read",
+            Self::SchedulesWrite => "schedules.write",
+            Self::RunsRead => "runs.read",
+            Self::RunsStart => "runs.start",
+            Self::RunsCancel => "runs.cancel",
+            Self::EnvRead => "env.read",
+            Self::EnvWrite => "env.write",
+            Self::SecretsWrite => "secrets.write",
+            Self::SourcesRead => "sources.read",
+            Self::SourcesWrite => "sources.write",
+            Self::SourcesSync => "sources.sync",
+            Self::AuditRead => "audit.read",
+            Self::SettingsManage => "settings.manage",
+            Self::BackupsManage => "backups.manage",
+            Self::ImportsManage => "imports.manage",
+        }
+    }
+}
+
+impl TryFrom<&str> for Permission {
+    type Error = String;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::ALL
+            .into_iter()
+            .find(|permission| permission.as_str() == value)
+            .ok_or_else(|| format!("unknown permission: {value}"))
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DispatchScheduleCommand {
     pub schedule_id: Uuid,

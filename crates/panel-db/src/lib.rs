@@ -14,6 +14,16 @@ use sqlx::{
 use thiserror::Error;
 use uuid::Uuid;
 
+mod audit;
+mod auth;
+
+use audit::append_audit_event_in_transaction;
+pub use audit::{AuditActorType, AuditEventInput, AuditResult, AuditVerification};
+pub use auth::{
+    AuthenticatedSession, CreateFirstAdmin, FirstAdmin, LoginUser, NewSession, SessionDurations,
+    SessionIdentity, UserStatus,
+};
+
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Debug, Error)]
@@ -26,13 +36,23 @@ pub enum DatabaseError {
     Json(#[from] serde_json::Error),
     #[error("invalid state: {0}")]
     InvalidState(String),
+    #[error("initial setup has already been completed")]
+    SetupComplete,
+    #[error("resource not found")]
+    NotFound,
+    #[error("account is locked or disabled")]
+    AccountLocked,
+    #[error("operation would remove the last administrator")]
+    LastAdmin,
+    #[error("permission denied: {0}")]
+    PermissionDenied(String),
 }
 
 pub type Result<T> = std::result::Result<T, DatabaseError>;
 
 #[derive(Clone)]
 pub struct Database {
-    pool: SqlitePool,
+    pub(crate) pool: SqlitePool,
 }
 
 impl Database {
@@ -263,16 +283,18 @@ impl Database {
             ));
         }
 
-        append_audit_event(
+        append_audit_event_in_transaction(
             connection,
-            current_time_ms,
-            "scheduler.dispatch",
-            "run",
-            &run_id.to_string(),
-            json!({
+            AuditEventInput::system(
+                current_time_ms,
+                "scheduler.dispatch",
+                "run",
+                run_id.to_string(),
+                json!({
                 "schedule_id": schedule.id,
                 "scheduled_for_ms": command.scheduled_for_ms,
-            }),
+                }),
+            ),
         )
         .await?;
 
@@ -620,12 +642,15 @@ impl Database {
     }
 }
 
-async fn begin_immediate(connection: &mut SqliteConnection) -> Result<()> {
+pub(crate) async fn begin_immediate(connection: &mut SqliteConnection) -> Result<()> {
     sqlx::query("BEGIN IMMEDIATE").execute(connection).await?;
     Ok(())
 }
 
-async fn finish_transaction<T>(connection: &mut SqliteConnection, result: Result<T>) -> Result<T> {
+pub(crate) async fn finish_transaction<T>(
+    connection: &mut SqliteConnection,
+    result: Result<T>,
+) -> Result<T> {
     match result {
         Ok(value) => {
             sqlx::query("COMMIT").execute(connection).await?;
@@ -653,55 +678,6 @@ async fn decrement_worker(
     )
     .bind(current_time_ms)
     .bind(worker_id)
-    .execute(connection)
-    .await?;
-    Ok(())
-}
-
-async fn append_audit_event(
-    connection: &mut SqliteConnection,
-    occurred_at_ms: i64,
-    action: &str,
-    target_type: &str,
-    target_id: &str,
-    metadata: serde_json::Value,
-) -> Result<()> {
-    let previous_event_hash = sqlx::query_scalar::<_, String>(
-        "SELECT event_hash FROM audit_events ORDER BY sequence DESC LIMIT 1",
-    )
-    .fetch_optional(&mut *connection)
-    .await?;
-    let canonical = json!({
-        "occurred_at_ms": occurred_at_ms,
-        "actor_type": "system",
-        "action": action,
-        "target_type": target_type,
-        "target_id": target_id,
-        "result": "success",
-        "metadata": metadata,
-    });
-    let mut hasher = Sha256::new();
-    if let Some(previous) = &previous_event_hash {
-        hasher.update(previous.as_bytes());
-    }
-    hasher.update(canonical.to_string().as_bytes());
-    let event_hash = format!("{:x}", hasher.finalize());
-    sqlx::query(
-        r#"
-        INSERT INTO audit_events (
-            id, occurred_at_ms, actor_type, action, target_type, target_id,
-            result, metadata_json, previous_event_hash, event_hash
-        ) VALUES (?, ?, 'system', ?, ?, ?, 'success', ?, ?, ?)
-        "#,
-    )
-    .bind(Uuid::now_v7().to_string())
-    .bind(occurred_at_ms)
-    .bind(action)
-    .bind(target_type)
-    .bind(target_id)
-    .bind(canonical["metadata"].to_string())
-    .bind(previous_event_hash)
-    .bind(event_hash)
     .execute(connection)
     .await?;
     Ok(())
