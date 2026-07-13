@@ -301,6 +301,20 @@ mod tests {
                 .decrypt(&encrypted, b"environment:row-1")
                 .is_err()
         );
+
+        let mut unknown_version = encrypted.clone();
+        unknown_version.key_version = 99;
+        assert!(matches!(
+            cipher.decrypt(&unknown_version, b"environment:row-1"),
+            Err(SecurityError::UnknownKeyVersion(99))
+        ));
+
+        let mut invalid_nonce = encrypted;
+        invalid_nonce.nonce.pop();
+        assert!(matches!(
+            cipher.decrypt(&invalid_nonce, b"environment:row-1"),
+            Err(SecurityError::Decryption)
+        ));
     }
 
     #[test]

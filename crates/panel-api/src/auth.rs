@@ -553,6 +553,20 @@ mod tests {
     async fn login_failures_lock_the_account() {
         let app = test_app(default_durations()).await;
         create_admin(&app).await;
+        let initial_login = app
+            .clone()
+            .oneshot(request(
+                Method::POST,
+                "/api/v1/auth/login",
+                Some(json!({
+                    "username": "admin",
+                    "password": "correct horse battery staple"
+                })),
+                &[("content-type", "application/json")],
+            ))
+            .await
+            .unwrap();
+        let initial_session = set_cookie(&initial_login, SESSION_COOKIE);
 
         for attempt in 1..=LOGIN_FAILURE_LIMIT {
             let response = app
@@ -572,6 +586,18 @@ mod tests {
             };
             assert_eq!(response.status(), expected);
         }
+
+        let revoked = app
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                "/api/v1/me",
+                None,
+                &[("cookie", cookie_pair(&initial_session))],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
 
         let locked = app
             .clone()

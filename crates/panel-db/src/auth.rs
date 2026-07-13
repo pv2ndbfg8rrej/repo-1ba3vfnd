@@ -250,6 +250,11 @@ impl Database {
         failure_limit: i64,
         lockout_ms: i64,
     ) -> Result<bool> {
+        if failure_limit <= 0 || lockout_ms <= 0 {
+            return Err(DatabaseError::InvalidState(
+                "login lockout configuration must be positive".into(),
+            ));
+        }
         let mut connection = self.pool.acquire().await?;
         begin_immediate(&mut connection).await?;
         let result = async {
@@ -281,6 +286,15 @@ impl Database {
             .bind(user_id)
             .execute(&mut *connection)
             .await?;
+            if locked {
+                revoke_sessions_in_transaction(
+                    &mut connection,
+                    user_id,
+                    current_time_ms,
+                    "account_locked",
+                )
+                .await?;
+            }
             append_audit_event_in_transaction(
                 &mut connection,
                 AuditEventInput {
@@ -418,7 +432,8 @@ impl Database {
                 r#"
                 SELECT
                     session.id, session.revoked_at_ms, session.idle_expires_at_ms,
-                    session.absolute_expires_at_ms, user.status, user.deleted_at_ms
+                    session.absolute_expires_at_ms, user.status, user.locked_until_ms,
+                    user.deleted_at_ms
                 FROM sessions AS session
                 JOIN users AS user ON user.id = session.user_id
                 WHERE session.token_hash = ?
@@ -432,6 +447,10 @@ impl Database {
             };
             if row.revoked_at_ms.is_some()
                 || row.status == "disabled"
+                || (row.status == "locked"
+                    && row
+                        .locked_until_ms
+                        .is_none_or(|until| until > current_time_ms))
                 || row.deleted_at_ms.is_some()
             {
                 return Ok(None);
@@ -898,6 +917,7 @@ struct SessionLookupRow {
     idle_expires_at_ms: i64,
     absolute_expires_at_ms: i64,
     status: String,
+    locked_until_ms: Option<i64>,
     deleted_at_ms: Option<i64>,
 }
 
@@ -917,6 +937,8 @@ struct AuthenticatedSessionRow {
 
 #[cfg(test)]
 mod tests {
+    use std::{fs, path::PathBuf};
+
     use panel_core::security::{PasswordEngine, csrf_hash, sha256};
 
     use super::*;
@@ -925,6 +947,20 @@ mod tests {
         let database = Database::connect("sqlite::memory:").await.unwrap();
         database.migrate().await.unwrap();
         database
+    }
+
+    async fn file_database(test_name: &str) -> (Database, PathBuf) {
+        let path = std::env::temp_dir().join(format!("panel-{test_name}-{}.db", Uuid::now_v7()));
+        let database = Database::connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
+        database.migrate().await.unwrap();
+        (database, path)
+    }
+
+    async fn remove_database(database: Database, path: PathBuf) {
+        database.pool.close().await;
+        let _ = fs::remove_file(path);
     }
 
     fn admin_input(username: &str) -> CreateFirstAdmin {
@@ -1013,6 +1049,35 @@ mod tests {
                 .await,
             Err(DatabaseError::SetupComplete)
         ));
+    }
+
+    #[tokio::test]
+    async fn concurrent_first_admin_setup_creates_exactly_one_user() {
+        let (database, path) = file_database("setup-race").await;
+        let first_database = database.clone();
+        let second_database = database.clone();
+        let (first, second) = tokio::join!(
+            first_database.create_first_admin(admin_input("first"), 100),
+            second_database.create_first_admin(admin_input("second"), 100),
+        );
+        let outcomes = [first, second];
+
+        assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| matches!(outcome, Err(DatabaseError::SetupComplete)))
+                .count(),
+            1
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users")
+                .fetch_one(database.pool())
+                .await
+                .unwrap(),
+            1
+        );
+        remove_database(database, path).await;
     }
 
     #[tokio::test]
@@ -1147,5 +1212,36 @@ mod tests {
             .set_user_status_safely(&admin.id, UserStatus::Disabled, second_admin_id, 300)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn concurrent_admin_disables_leave_one_effective_admin() {
+        let (database, path) = file_database("last-admin-race").await;
+        let first = first_admin(&database).await;
+        let second_id = "018f1000-0000-7000-8000-000000000097";
+        insert_user_with_role(&database, second_id, "second-admin", ADMIN_ROLE_ID).await;
+        let first_database = database.clone();
+        let second_database = database.clone();
+        let (disable_first, disable_second) = tokio::join!(
+            first_database.set_user_status_safely(&first.id, UserStatus::Disabled, second_id, 300),
+            second_database.set_user_status_safely(second_id, UserStatus::Disabled, &first.id, 300),
+        );
+        let outcomes = [disable_first, disable_second];
+
+        assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| matches!(outcome, Err(DatabaseError::LastAdmin)))
+                .count(),
+            1
+        );
+        let mut connection = database.pool.acquire().await.unwrap();
+        assert_eq!(
+            count_effective_admins(&mut connection, 300).await.unwrap(),
+            1
+        );
+        drop(connection);
+        remove_database(database, path).await;
     }
 }
