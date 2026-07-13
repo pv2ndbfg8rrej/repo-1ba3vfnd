@@ -10,6 +10,7 @@ import { setupStore, type SetupStore } from "./setup";
 import AuthenticatedLayout from "./layouts/AuthenticatedLayout.vue";
 import PublicLayout from "./layouts/PublicLayout.vue";
 import SetupLayout from "./layouts/SetupLayout.vue";
+import ErrorView from "./views/ErrorView.vue";
 import ForbiddenView from "./views/ForbiddenView.vue";
 import LoginView from "./views/LoginView.vue";
 import NotFoundView from "./views/NotFoundView.vue";
@@ -28,6 +29,12 @@ declare module "vue-router" {
 }
 
 const routes: RouteRecordRaw[] = [
+  {
+    path: "/error",
+    name: "error",
+    component: ErrorView,
+    meta: { public: true, title: "服务异常" },
+  },
   {
     path: "/setup",
     component: SetupLayout,
@@ -118,7 +125,7 @@ export function createAppRouter(
     try {
       await setup.bootstrap();
     } catch {
-      return to.name === "not-found" ? true : { name: "not-found" };
+      return to.name === "error" ? true : { name: "error" };
     }
 
     if (setup.state.required && to.name !== "setup") {

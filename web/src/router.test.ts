@@ -45,6 +45,21 @@ describe("router guards", () => {
     expect(router.currentRoute.value.name).toBe("setup");
   });
 
+  it("uses the error state when setup status is unavailable", async () => {
+    const router = createAppRouter({
+      auth: createAuthStore(client(null)),
+      setup: createSetupStore({
+        getSetupStatus: vi.fn().mockRejectedValue(new ApiError(503, null)),
+      }),
+      history: createMemoryHistory(),
+    });
+
+    await router.push("/overview");
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe("error");
+  });
+
   it("redirects anonymous users to login with their destination", async () => {
     const router = createAppRouter({
       auth: createAuthStore(client(null)),
