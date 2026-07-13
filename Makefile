@@ -1,4 +1,4 @@
-.PHONY: bootstrap build check dev-api dev-web test
+.PHONY: bootstrap build check dev-api dev-web docs-check test
 
 bootstrap:
 	npm ci --prefix web
@@ -17,6 +17,12 @@ check:
 	npm run typecheck --prefix web
 	npm run test --prefix web
 	npm run build --prefix web
+	$(MAKE) docs-check
+
+docs-check:
+	npm ci --prefix docs --ignore-scripts
+	npm run check --prefix docs
+	PANEL_INTERNAL_TOKEN=validation-only docker compose config --quiet
 
 dev-api:
 	PANEL_INTERNAL_TOKEN=development-only-change-me \

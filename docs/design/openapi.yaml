@@ -1,0 +1,3418 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: Rust Script Panel API
+  version: 0.1.0
+  description: |
+    小团队单机脚本管理面板 P0 API。
+
+    约定：
+    - API 时间使用 RFC 3339 UTC。
+    - 所有资源 ID 为 UUIDv7。
+    - 写接口使用 Cookie Session + CSRF Header。
+    - 可重试创建接口支持 `Idempotency-Key`。
+    - 可编辑资源返回 `ETag: W/"<row_version>"`，更新时要求 `If-Match`。
+    - 缺少必需的 `If-Match` 返回 428；版本过期统一返回 412。
+    - 审计事件在 MVP 中只追加并永久保留，不提供删除或保留期缩短接口。
+    - 敏感值只允许替换，任何读取接口均不返回原始明文。
+servers:
+  - url: /api/v1
+security:
+  - sessionCookie: []
+tags:
+  - name: Setup
+  - name: Auth
+  - name: Users
+  - name: Roles
+  - name: Scripts
+  - name: Schedules
+  - name: Runs
+  - name: Environment Variables
+  - name: Repositories
+  - name: Imports
+  - name: Notifications
+  - name: Audit
+  - name: Workers
+  - name: System
+  - name: Backups
+
+paths:
+  /setup/status:
+    get:
+      tags: [Setup]
+      operationId: getSetupStatus
+      security: []
+      responses:
+        '200':
+          description: 返回是否仍需创建首个管理员；不泄露已有用户信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetupStatus'
+
+  /setup/admin:
+    post:
+      tags: [Setup]
+      operationId: createInitialAdmin
+      description: |
+        仅在数据库中不存在用户时可调用。部署时生成的一次性 Setup Token
+        用于保护该预认证写操作；成功后 Token 立即失效。
+      security:
+        - setupToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetupAdminRequest'
+      responses:
+        '201':
+          description: 首个管理员已创建并建立 Session
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 初始化已完成或另一请求已创建首个管理员
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 登录成功，并设置 HttpOnly Session Cookie
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '423':
+          description: 账号锁定
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      responses:
+        '204':
+          description: Session 已撤销
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      responses:
+        '200':
+          description: 当前用户和权限快照
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [Auth]
+      operationId: updateCurrentUser
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCurrentUserRequest'
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /me/password:
+    put:
+      tags: [Auth]
+      operationId: changeOwnPassword
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: 密码已更新，其他 Session 已撤销
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /me/sessions:
+    get:
+      tags: [Auth]
+      operationId: listOwnSessions
+      responses:
+        '200':
+          description: 当前用户 Session
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Session'
+
+  /me/sessions/{sessionId}:
+    delete:
+      tags: [Auth]
+      operationId: revokeOwnSession
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '204':
+          description: Session 已撤销
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      x-permission: users.manage
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/UserStatus'
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 100
+      responses:
+        '200':
+          description: 用户列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserList'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Users]
+      operationId: createUser
+      x-permission: users.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: 用户已创建
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /users/{userId}:
+    get:
+      tags: [Users]
+      operationId: getUser
+      x-permission: users.manage
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: 用户详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Users]
+      operationId: updateUser
+      x-permission: users.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: 用户已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+    delete:
+      tags: [Users]
+      operationId: deleteUser
+      x-permission: users.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: 用户已软删除
+        '409':
+          description: 无法删除最后一个管理员或用户仍有阻塞关系
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /users/{userId}/reset-password:
+    post:
+      tags: [Users]
+      operationId: resetUserPassword
+      x-permission: users.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+      responses:
+        '204':
+          description: 密码已重置且目标用户全部 Session 已撤销
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /roles:
+    get:
+      tags: [Roles]
+      operationId: listRoles
+      x-permission: roles.manage
+      responses:
+        '200':
+          description: 角色列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Role'
+
+  /roles/{roleId}:
+    patch:
+      tags: [Roles]
+      operationId: updateRole
+      x-permission: roles.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/RoleId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRoleRequest'
+      responses:
+        '200':
+          description: 角色已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /scripts:
+    get:
+      tags: [Scripts]
+      operationId: listScripts
+      x-permission: scripts.read
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 100
+        - name: language
+          in: query
+          schema:
+            $ref: '#/components/schemas/ScriptLanguage'
+        - name: enabled
+          in: query
+          schema:
+            type: boolean
+        - name: tag
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 脚本列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptList'
+    post:
+      tags: [Scripts]
+      operationId: createScript
+      x-permission: scripts.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateScriptRequest'
+      responses:
+        '201':
+          description: 脚本及首个版本已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptDetail'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /scripts/{scriptId}:
+    get:
+      tags: [Scripts]
+      operationId: getScript
+      x-permission: scripts.read
+      parameters:
+        - $ref: '#/components/parameters/ScriptId'
+      responses:
+        '200':
+          description: 脚本详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Scripts]
+      operationId: updateScript
+      x-permission: scripts.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ScriptId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateScriptRequest'
+      responses:
+        '200':
+          description: 元数据或新版本已保存
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptDetail'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+    delete:
+      tags: [Scripts]
+      operationId: deleteScript
+      x-permission: scripts.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ScriptId'
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: 脚本已软删除，关联 Schedule 已停用
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /scripts/{scriptId}/versions:
+    get:
+      tags: [Scripts]
+      operationId: listScriptVersions
+      x-permission: scripts.read
+      parameters:
+        - $ref: '#/components/parameters/ScriptId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 脚本版本列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptVersionList'
+    post:
+      tags: [Scripts]
+      operationId: createScriptVersion
+      x-permission: scripts.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ScriptId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateScriptVersionRequest'
+      responses:
+        '201':
+          description: 不可变版本已创建并设为活动版本
+          headers:
+            ETag:
+              description: 更新后 Script 的弱 ETag
+              schema:
+                type: string
+                pattern: '^W/"[1-9][0-9]*"$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptVersion'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /scripts/{scriptId}/versions/{versionId}/activate:
+    post:
+      tags: [Scripts]
+      operationId: activateScriptVersion
+      x-permission: scripts.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ScriptId'
+        - $ref: '#/components/parameters/VersionId'
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          description: 指定版本已激活
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /scripts/{scriptId}/run:
+    post:
+      tags: [Scripts, Runs]
+      operationId: runScript
+      x-permission: runs.start
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ScriptId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualRunRequest'
+      responses:
+        '202':
+          description: Run 已进入队列
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /schedules:
+    get:
+      tags: [Schedules]
+      operationId: listSchedules
+      x-permission: schedules.read
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - name: script_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - name: enabled
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Schedule 列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleList'
+    post:
+      tags: [Schedules]
+      operationId: createSchedule
+      x-permission: schedules.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateScheduleRequest'
+      responses:
+        '201':
+          description: Schedule 已创建并计算 next_run_at
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /schedules/{scheduleId}:
+    get:
+      tags: [Schedules]
+      operationId: getSchedule
+      x-permission: schedules.read
+      parameters:
+        - $ref: '#/components/parameters/ScheduleId'
+      responses:
+        '200':
+          description: Schedule 详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Schedules]
+      operationId: updateSchedule
+      x-permission: schedules.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ScheduleId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateScheduleRequest'
+      responses:
+        '200':
+          description: Schedule 已更新并重算 next_run_at
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+    delete:
+      tags: [Schedules]
+      operationId: deleteSchedule
+      x-permission: schedules.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ScheduleId'
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: Schedule 已软删除
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /schedules/{scheduleId}/enabled:
+    put:
+      tags: [Schedules]
+      operationId: setScheduleEnabled
+      x-permission: schedules.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ScheduleId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: 启用状态已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /runs:
+    get:
+      tags: [Runs]
+      operationId: listRuns
+      x-permission: runs.read
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/RunStatus'
+        - name: script_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - name: schedule_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - name: created_after
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: created_before
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Run 列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunList'
+
+  /runs/{runId}:
+    get:
+      tags: [Runs]
+      operationId: getRun
+      x-permission: runs.read
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Run 与 Attempt 详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /runs/{runId}/cancel:
+    post:
+      tags: [Runs]
+      operationId: cancelRun
+      x-permission: runs.cancel
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: 已请求取消
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /runs/{runId}/retry:
+    post:
+      tags: [Runs]
+      operationId: retryRun
+      x-permission: runs.start
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: 新 Retry Run 已排队
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /runs/{runId}/logs:
+    get:
+      tags: [Runs]
+      operationId: downloadRunLog
+      x-permission: runs.read
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - name: attempt
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: 脱敏后的日志文件
+          content:
+            text/plain:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /runs/{runId}/logs/stream:
+    get:
+      tags: [Runs]
+      operationId: streamRunLog
+      x-permission: runs.read
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - name: attempt
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: last_event_id
+          in: query
+          description: 断线恢复时最后已接收序号；浏览器也可使用 Last-Event-ID Header
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: |
+            SSE 事件：`log`, `state`, `truncated`, `heartbeat`。
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /env-vars:
+    get:
+      tags: [Environment Variables]
+      operationId: listEnvironmentVariables
+      x-permission: env.read
+      parameters:
+        - name: scope_kind
+          in: query
+          schema:
+            $ref: '#/components/schemas/EnvironmentScope'
+        - name: script_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Uuid'
+        - name: schedule_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: 变量列表；value 永不返回
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EnvironmentVariable'
+    post:
+      tags: [Environment Variables]
+      operationId: createEnvironmentVariable
+      x-permission: secrets.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEnvironmentVariableRequest'
+      responses:
+        '201':
+          description: 变量已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnvironmentVariable'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /env-vars/{variableId}:
+    patch:
+      tags: [Environment Variables]
+      operationId: updateEnvironmentVariable
+      x-permission: secrets.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/VariableId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEnvironmentVariableRequest'
+      responses:
+        '200':
+          description: 变量已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnvironmentVariable'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+    delete:
+      tags: [Environment Variables]
+      operationId: deleteEnvironmentVariable
+      x-permission: secrets.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/VariableId'
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: 变量已删除
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /repositories:
+    get:
+      tags: [Repositories]
+      operationId: listRepositories
+      x-permission: sources.read
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 仓库列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryList'
+    post:
+      tags: [Repositories]
+      operationId: createRepository
+      x-permission: sources.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRepositoryRequest'
+      responses:
+        '201':
+          description: 仓库已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Repository'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /repositories/{repositoryId}:
+    get:
+      tags: [Repositories]
+      operationId: getRepository
+      x-permission: sources.read
+      parameters:
+        - $ref: '#/components/parameters/RepositoryId'
+      responses:
+        '200':
+          description: 仓库详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Repository'
+    patch:
+      tags: [Repositories]
+      operationId: updateRepository
+      x-permission: sources.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/RepositoryId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRepositoryRequest'
+      responses:
+        '200':
+          description: 仓库已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Repository'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /repositories/{repositoryId}/credential:
+    put:
+      tags: [Repositories]
+      operationId: replaceRepositoryCredential
+      x-permission: sources.write
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/RepositoryId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/HttpsTokenCredentialRequest'
+                - $ref: '#/components/schemas/SshDeployKeyCredentialRequest'
+              discriminator:
+                propertyName: auth_kind
+      responses:
+        '204':
+          description: 凭据已创建或轮换；响应不返回秘密
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /repositories/{repositoryId}/sync:
+    post:
+      tags: [Repositories]
+      operationId: syncRepository
+      x-permission: sources.sync
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/RepositoryId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: 同步任务已排队
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositorySync'
+
+  /repositories/{repositoryId}/syncs:
+    get:
+      tags: [Repositories]
+      operationId: listRepositorySyncs
+      x-permission: sources.read
+      parameters:
+        - $ref: '#/components/parameters/RepositoryId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 同步历史
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RepositorySync'
+                  next_cursor:
+                    type: [string, 'null']
+
+  /imports/qinglong/dry-run:
+    post:
+      tags: [Imports]
+      operationId: analyzeQinglongImport
+      x-permission: imports.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [archive]
+              properties:
+                archive:
+                  type: string
+                  format: binary
+                conflict_policy:
+                  $ref: '#/components/schemas/ImportConflictPolicy'
+      responses:
+        '202':
+          description: 正在分析
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+        '413':
+          description: 导入包过大
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /imports/qinglong/apply:
+    post:
+      tags: [Imports]
+      operationId: applyQinglongImport
+      x-permission: imports.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [import_job_id, source_fingerprint]
+              properties:
+                import_job_id:
+                  $ref: '#/components/schemas/Uuid'
+                source_fingerprint:
+                  type: string
+                  pattern: '^[a-f0-9]{64}$'
+                selected_item_ids:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '202':
+          description: 正在应用导入
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+        '409':
+          description: 源指纹变化或导入状态不允许
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /imports/{importId}:
+    get:
+      tags: [Imports]
+      operationId: getImportJob
+      x-permission: imports.manage
+      parameters:
+        - $ref: '#/components/parameters/ImportId'
+      responses:
+        '200':
+          description: 导入状态与报告
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /notification-channels:
+    get:
+      tags: [Notifications]
+      operationId: listNotificationChannels
+      x-permission: settings.manage
+      responses:
+        '200':
+          description: 通知通道列表；不返回秘密配置
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NotificationChannel'
+    post:
+      tags: [Notifications]
+      operationId: createNotificationChannel
+      x-permission: settings.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateNotificationChannelRequest'
+      responses:
+        '201':
+          description: 通道已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationChannel'
+
+  /notification-channels/{channelId}:
+    patch:
+      tags: [Notifications]
+      operationId: updateNotificationChannel
+      x-permission: settings.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNotificationChannelRequest'
+      responses:
+        '200':
+          description: 通道已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationChannel'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+    delete:
+      tags: [Notifications]
+      operationId: deleteNotificationChannel
+      x-permission: settings.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: 通道已删除
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /notification-channels/{channelId}/test:
+    post:
+      tags: [Notifications]
+      operationId: testNotificationChannel
+      x-permission: settings.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: 测试通知已排队
+
+  /audit-events:
+    get:
+      tags: [Audit]
+      operationId: listAuditEvents
+      x-permission: audit.read
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - name: actor_id
+          in: query
+          schema:
+            type: string
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: target_type
+          in: query
+          schema:
+            type: string
+        - name: result
+          in: query
+          schema:
+            type: string
+            enum: [success, failure, denied]
+        - name: occurred_after
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: occurred_before
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: 审计事件
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventList'
+
+  /workers:
+    get:
+      tags: [Workers]
+      operationId: listWorkers
+      x-permission: settings.manage
+      responses:
+        '200':
+          description: Worker 和能力
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Worker'
+
+  /system/capabilities:
+    get:
+      tags: [System]
+      operationId: getSystemCapabilities
+      responses:
+        '200':
+          description: 部署、运行时和网络强制能力
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemCapabilities'
+
+  /system/settings:
+    get:
+      tags: [System]
+      operationId: getSystemSettings
+      x-permission: settings.manage
+      responses:
+        '200':
+          description: 可变系统设置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemSettings'
+    patch:
+      tags: [System]
+      operationId: updateSystemSettings
+      x-permission: settings.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSystemSettingsRequest'
+      responses:
+        '200':
+          description: 系统设置已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemSettings'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+
+  /system/health:
+    get:
+      tags: [System]
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: Not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
+  /system/metrics:
+    get:
+      tags: [System]
+      operationId: getMetrics
+      x-permission: settings.manage
+      responses:
+        '200':
+          description: Prometheus text exposition
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /backups:
+    get:
+      tags: [Backups]
+      operationId: listBackups
+      x-permission: backups.manage
+      responses:
+        '200':
+          description: 备份任务
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BackupJob'
+    post:
+      tags: [Backups]
+      operationId: createBackup
+      x-permission: backups.manage
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: 备份已排队
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupJob'
+
+  /backups/{backupId}/download:
+    get:
+      tags: [Backups]
+      operationId: downloadBackup
+      x-permission: backups.manage
+      parameters:
+        - $ref: '#/components/parameters/BackupId'
+      responses:
+        '200':
+          description: 加密备份归档
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: panel_session
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+    setupToken:
+      type: apiKey
+      in: header
+      name: X-Setup-Token
+
+  parameters:
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+        maxLength: 512
+    PageSize:
+      name: page_size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: '^W/"[1-9][0-9]*"$'
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    RoleId:
+      name: roleId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    ScriptId:
+      name: scriptId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    VersionId:
+      name: versionId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    ScheduleId:
+      name: scheduleId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    RunId:
+      name: runId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    VariableId:
+      name: variableId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    RepositoryId:
+      name: repositoryId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    ImportId:
+      name: importId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    ChannelId:
+      name: channelId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    BackupId:
+      name: backupId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+
+  responses:
+    Unauthorized:
+      description: 未登录、Session 过期、Setup Token 无效或其他认证失败
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: 缺少权限
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: 资源不存在或当前用户不可见
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: 唯一冲突、非法状态转换或业务约束冲突
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PreconditionFailed:
+      description: If-Match 与当前 row_version 不一致
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PreconditionRequired:
+      description: 该操作要求 If-Match，但请求未提供
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ValidationError:
+      description: 请求字段或业务输入校验失败
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ValidationProblem'
+    RateLimited:
+      description: 请求过于频繁
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+
+    UserStatus:
+      type: string
+      enum: [active, disabled, locked]
+
+    ScriptLanguage:
+      type: string
+      enum: [shell, python, javascript, typescript]
+
+    RunStatus:
+      type: string
+      enum: [queued, claimed, running, succeeded, failed, timed_out, cancelled, skipped]
+
+    NetworkMode:
+      type: string
+      enum: [none, internet, internal]
+
+    EnvironmentScope:
+      type: string
+      enum: [global, script, schedule]
+
+    Problem:
+      type: object
+      required: [type, title, status, code, request_id]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+          pattern: '^[a-z0-9_]+$'
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+        request_id:
+          type: string
+
+    FieldViolation:
+      type: object
+      additionalProperties: false
+      required: [field, code, message]
+      properties:
+        field:
+          type: string
+        code:
+          type: string
+        message:
+          type: string
+
+    ValidationProblem:
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          required: [violations]
+          properties:
+            violations:
+              type: array
+              items:
+                $ref: '#/components/schemas/FieldViolation'
+
+    PageInfo:
+      type: object
+      additionalProperties: false
+      required: [next_cursor]
+      properties:
+        next_cursor:
+          type: [string, 'null']
+
+    SetupStatus:
+      type: object
+      additionalProperties: false
+      required: [setup_required]
+      properties:
+        setup_required:
+          type: boolean
+
+    SetupAdminRequest:
+      type: object
+      additionalProperties: false
+      required: [username, display_name, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 64
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 1024
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+        password:
+          type: string
+          minLength: 8
+          maxLength: 1024
+
+    LoginResponse:
+      type: object
+      additionalProperties: false
+      required: [user, csrf_token]
+      properties:
+        user:
+          $ref: '#/components/schemas/CurrentUser'
+        csrf_token:
+          type: string
+
+    CurrentUser:
+      type: object
+      additionalProperties: false
+      required: [id, username, display_name, roles, permissions, row_version]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        username:
+          type: string
+        display_name:
+          type: string
+        email:
+          type: [string, 'null']
+          format: email
+        roles:
+          type: array
+          items:
+            type: string
+        permissions:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+        row_version:
+          type: integer
+          minimum: 1
+
+    UpdateCurrentUserRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: [string, 'null']
+          format: email
+
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+        new_password:
+          type: string
+          minLength: 12
+          maxLength: 1024
+
+    Session:
+      type: object
+      additionalProperties: false
+      required:
+        [id, source_ip, user_agent, created_at, last_seen_at, expires_at, current]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        source_ip:
+          type: [string, 'null']
+        user_agent:
+          type: [string, 'null']
+        created_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        current:
+          type: boolean
+
+    User:
+      type: object
+      additionalProperties: false
+      required:
+        [id, username, display_name, status, role_ids, created_at, updated_at, row_version]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        username:
+          type: string
+        display_name:
+          type: string
+        email:
+          type: [string, 'null']
+          format: email
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        role_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/Uuid'
+        last_login_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        row_version:
+          type: integer
+          minimum: 1
+
+    UserList:
+      type: object
+      additionalProperties: false
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+
+    CreateUserRequest:
+      type: object
+      additionalProperties: false
+      required: [username, display_name, temporary_password, role_ids]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: [string, 'null']
+          format: email
+        temporary_password:
+          type: string
+          minLength: 12
+          maxLength: 1024
+        role_ids:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+
+    UpdateUserRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: [string, 'null']
+          format: email
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        role_ids:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+
+    ResetPasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [temporary_password]
+      properties:
+        temporary_password:
+          type: string
+          minLength: 12
+          maxLength: 1024
+
+    Role:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, is_system, permissions, row_version]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        description:
+          type: string
+        is_system:
+          type: boolean
+        permissions:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+        row_version:
+          type: integer
+          minimum: 1
+
+    UpdateRoleRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        description:
+          type: string
+          maxLength: 500
+        permissions:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+
+    Script:
+      type: object
+      required:
+        - id
+        - name
+        - language
+        - runtime_profile_id
+        - source_kind
+        - enabled
+        - active_version
+        - created_at
+        - updated_at
+        - row_version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        description:
+          type: string
+        language:
+          $ref: '#/components/schemas/ScriptLanguage'
+        runtime_profile_id:
+          $ref: '#/components/schemas/Uuid'
+        source_kind:
+          type: string
+          enum: [local, git, qinglong_import]
+        repository_id:
+          type: [string, 'null']
+          format: uuid
+        repository_path:
+          type: [string, 'null']
+        enabled:
+          type: boolean
+        tags:
+          type: array
+          items:
+            type: string
+        active_version:
+          $ref: '#/components/schemas/ScriptVersionSummary'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        row_version:
+          type: integer
+          minimum: 1
+
+    ScriptDetail:
+      allOf:
+        - $ref: '#/components/schemas/Script'
+        - type: object
+          required: [content]
+          properties:
+            content:
+              type: string
+
+    ScriptVersionSummary:
+      type: object
+      required: [id, version_number, content_sha256, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        version_number:
+          type: integer
+          minimum: 1
+        content_sha256:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+        source_commit_sha:
+          type: [string, 'null']
+        change_summary:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    ScriptVersion:
+      allOf:
+        - $ref: '#/components/schemas/ScriptVersionSummary'
+        - type: object
+          required: [content]
+          properties:
+            content:
+              type: string
+
+    ScriptList:
+      type: object
+      additionalProperties: false
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Script'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+
+    ScriptVersionList:
+      type: object
+      additionalProperties: false
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScriptVersionSummary'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+
+    CreateScriptRequest:
+      type: object
+      additionalProperties: false
+      required: [name, language, runtime_profile_id, content]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+        language:
+          $ref: '#/components/schemas/ScriptLanguage'
+        runtime_profile_id:
+          $ref: '#/components/schemas/Uuid'
+        content:
+          type: string
+          maxLength: 1048576
+        tags:
+          type: array
+          uniqueItems: true
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 40
+        enabled:
+          type: boolean
+          default: true
+
+    UpdateScriptRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+        runtime_profile_id:
+          $ref: '#/components/schemas/Uuid'
+        content:
+          type: string
+          maxLength: 1048576
+        change_summary:
+          type: string
+          maxLength: 500
+        tags:
+          type: array
+          uniqueItems: true
+          maxItems: 20
+          items:
+            type: string
+        enabled:
+          type: boolean
+
+    CreateScriptVersionRequest:
+      type: object
+      additionalProperties: false
+      required: [content]
+      properties:
+        content:
+          type: string
+          maxLength: 1048576
+        change_summary:
+          type: string
+          maxLength: 500
+
+    ManualRunRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        command_args:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        network_mode:
+          $ref: '#/components/schemas/NetworkMode'
+        internal_allowlist:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+
+    Schedule:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - script_id
+        - name
+        - cron_expression
+        - cron_kind
+        - timezone
+        - enabled
+        - misfire_policy
+        - concurrency_policy
+        - timeout_seconds
+        - retry_policy
+        - network_mode
+        - created_at
+        - updated_at
+        - row_version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        script_id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        cron_expression:
+          type: string
+        cron_kind:
+          type: string
+          enum: [five_field, six_field]
+        timezone:
+          type: string
+          description: IANA timezone
+        enabled:
+          type: boolean
+        next_run_at:
+          type: [string, 'null']
+          format: date-time
+        misfire_policy:
+          type: string
+          enum: [skip, run_once]
+        concurrency_policy:
+          type: string
+          enum: [allow, forbid, replace]
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 604800
+        retry_policy:
+          $ref: '#/components/schemas/RetryPolicy'
+        jitter_max_seconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+        network_mode:
+          $ref: '#/components/schemas/NetworkMode'
+        internal_allowlist:
+          type: array
+          items:
+            type: string
+        command_args:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        row_version:
+          type: integer
+          minimum: 1
+
+    RetryPolicy:
+      type: object
+      additionalProperties: false
+      required: [max_attempts, backoff_kind, backoff_seconds]
+      properties:
+        max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 20
+        backoff_kind:
+          type: string
+          enum: [fixed, linear, exponential]
+        backoff_seconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+
+    CreateScheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [script_id, name, cron_expression, cron_kind, timezone]
+      properties:
+        script_id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        cron_expression:
+          type: string
+          minLength: 1
+          maxLength: 120
+        cron_kind:
+          type: string
+          enum: [five_field, six_field]
+          default: five_field
+        timezone:
+          type: string
+          default: UTC
+        enabled:
+          type: boolean
+          default: true
+        misfire_policy:
+          type: string
+          enum: [skip, run_once]
+          default: skip
+        concurrency_policy:
+          type: string
+          enum: [allow, forbid, replace]
+          default: forbid
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 604800
+          default: 3600
+        retry_policy:
+          $ref: '#/components/schemas/RetryPolicy'
+        jitter_max_seconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+          default: 0
+        network_mode:
+          $ref: '#/components/schemas/NetworkMode'
+        internal_allowlist:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        command_args:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+
+    UpdateScheduleRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        script_id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        cron_expression:
+          type: string
+          minLength: 1
+          maxLength: 120
+        cron_kind:
+          type: string
+          enum: [five_field, six_field]
+        timezone:
+          type: string
+        enabled:
+          type: boolean
+        misfire_policy:
+          type: string
+          enum: [skip, run_once]
+        concurrency_policy:
+          type: string
+          enum: [allow, forbid, replace]
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 604800
+        retry_policy:
+          $ref: '#/components/schemas/RetryPolicy'
+        jitter_max_seconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+        network_mode:
+          $ref: '#/components/schemas/NetworkMode'
+        internal_allowlist:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        command_args:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+
+    ScheduleList:
+      type: object
+      additionalProperties: false
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Schedule'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+
+    Run:
+      type: object
+      required:
+        - id
+        - script_id
+        - script_version_id
+        - runtime_profile_id
+        - trigger_type
+        - status
+        - network_mode
+        - internal_allowlist
+        - timeout_seconds
+        - retry_policy
+        - resource_limits
+        - queued_at
+        - created_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        schedule_id:
+          type: [string, 'null']
+          format: uuid
+        script_id:
+          $ref: '#/components/schemas/Uuid'
+        script_version_id:
+          $ref: '#/components/schemas/Uuid'
+        runtime_profile_id:
+          $ref: '#/components/schemas/Uuid'
+        parent_run_id:
+          type: [string, 'null']
+          format: uuid
+        trigger_type:
+          type: string
+          enum: [scheduled, manual, retry, import_validation]
+        triggered_by_user_id:
+          type: [string, 'null']
+          format: uuid
+        scheduled_for:
+          type: [string, 'null']
+          format: date-time
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        network_mode:
+          $ref: '#/components/schemas/NetworkMode'
+        internal_allowlist:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+          description: Run 入队时冻结；仅 network_mode=internal 时可非空
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 604800
+          description: Run 入队时冻结，后续 Schedule 或 Runtime 修改不影响该值
+        retry_policy:
+          allOf:
+            - $ref: '#/components/schemas/RetryPolicy'
+          description: Run 入队时冻结，所有 Attempt 使用该策略
+        resource_limits:
+          allOf:
+            - $ref: '#/components/schemas/RunResourceLimits'
+          description: 从 Runtime Profile 冻结的执行资源上限
+        queued_at:
+          type: string
+          format: date-time
+        started_at:
+          type: [string, 'null']
+          format: date-time
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+        final_exit_code:
+          type: [integer, 'null']
+        final_error_code:
+          type: [string, 'null']
+        final_error_message:
+          type: [string, 'null']
+        cancel_requested_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    RunResourceLimits:
+      type: object
+      additionalProperties: false
+      required: [cpu_millis, memory_bytes, pids_limit, ephemeral_disk_bytes]
+      properties:
+        cpu_millis:
+          type: [integer, 'null']
+          minimum: 1
+        memory_bytes:
+          type: [integer, 'null']
+          minimum: 1
+        pids_limit:
+          type: [integer, 'null']
+          minimum: 1
+        ephemeral_disk_bytes:
+          type: [integer, 'null']
+          minimum: 1
+
+    RunAttempt:
+      type: object
+      additionalProperties: false
+      required: [id, attempt_number, status, queued_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        attempt_number:
+          type: integer
+          minimum: 1
+        worker_id:
+          type: [string, 'null']
+          format: uuid
+        status:
+          type: string
+          enum: [queued, claimed, running, succeeded, failed, timed_out, cancelled, lease_expired]
+        queued_at:
+          type: string
+          format: date-time
+        claimed_at:
+          type: [string, 'null']
+          format: date-time
+        started_at:
+          type: [string, 'null']
+          format: date-time
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+        exit_code:
+          type: [integer, 'null']
+        error_code:
+          type: [string, 'null']
+        error_message:
+          type: [string, 'null']
+        log:
+          $ref: '#/components/schemas/RunLogMetadata'
+
+    RunLogMetadata:
+      type: object
+      additionalProperties: false
+      required: [byte_count, line_count, truncated, next_sequence]
+      properties:
+        byte_count:
+          type: integer
+          minimum: 0
+        line_count:
+          type: integer
+          minimum: 0
+        truncated:
+          type: boolean
+        next_sequence:
+          type: integer
+          minimum: 1
+
+    RunDetail:
+      allOf:
+        - $ref: '#/components/schemas/Run'
+        - type: object
+          required: [attempts]
+          properties:
+            attempts:
+              type: array
+              items:
+                $ref: '#/components/schemas/RunAttempt'
+
+    RunList:
+      type: object
+      additionalProperties: false
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Run'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+
+    EnvironmentVariable:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - scope_kind
+        - variable_name
+        - masked_value
+        - is_secret
+        - enabled
+        - sort_order
+        - updated_at
+        - row_version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        scope_kind:
+          $ref: '#/components/schemas/EnvironmentScope'
+        script_id:
+          type: [string, 'null']
+          format: uuid
+        schedule_id:
+          type: [string, 'null']
+          format: uuid
+        variable_name:
+          type: string
+        masked_value:
+          type: string
+          example: '••••••••'
+        is_secret:
+          type: boolean
+        enabled:
+          type: boolean
+        sort_order:
+          type: integer
+        updated_at:
+          type: string
+          format: date-time
+        row_version:
+          type: integer
+          minimum: 1
+
+    CreateEnvironmentVariableRequest:
+      type: object
+      additionalProperties: false
+      required: [scope_kind, variable_name, value]
+      properties:
+        scope_kind:
+          $ref: '#/components/schemas/EnvironmentScope'
+        script_id:
+          type: [string, 'null']
+          format: uuid
+        schedule_id:
+          type: [string, 'null']
+          format: uuid
+        variable_name:
+          type: string
+          pattern: '^[A-Za-z_][A-Za-z0-9_]*$'
+          maxLength: 128
+        value:
+          type: string
+          maxLength: 65536
+          writeOnly: true
+        is_secret:
+          type: boolean
+          default: true
+        enabled:
+          type: boolean
+          default: true
+        sort_order:
+          type: integer
+          default: 0
+
+    UpdateEnvironmentVariableRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        value:
+          type: string
+          maxLength: 65536
+          writeOnly: true
+        is_secret:
+          type: boolean
+        enabled:
+          type: boolean
+        sort_order:
+          type: integer
+
+    Repository:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - remote_url
+        - branch_name
+        - enabled
+        - credential
+        - created_at
+        - updated_at
+        - row_version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        remote_url:
+          type: string
+          format: uri
+        branch_name:
+          type: string
+        path_prefix:
+          type: string
+        include_patterns:
+          type: array
+          items:
+            type: string
+        exclude_patterns:
+          type: array
+          items:
+            type: string
+        allowed_extensions:
+          type: array
+          items:
+            type: string
+        enabled:
+          type: boolean
+        credential:
+          $ref: '#/components/schemas/RepositoryCredentialSummary'
+        last_commit_sha:
+          type: [string, 'null']
+        last_synced_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        row_version:
+          type: integer
+          minimum: 1
+
+    RepositoryCredentialSummary:
+      type: object
+      additionalProperties: false
+      required: [configured]
+      properties:
+        configured:
+          type: boolean
+        auth_kind:
+          type: [string, 'null']
+          enum: [https_token, ssh_deploy_key, null]
+        username:
+          type: [string, 'null']
+        ssh_host_fingerprint:
+          type: [string, 'null']
+        rotated_at:
+          type: [string, 'null']
+          format: date-time
+
+    RepositoryList:
+      type: object
+      additionalProperties: false
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Repository'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+
+    CreateRepositoryRequest:
+      type: object
+      additionalProperties: false
+      required: [name, remote_url, branch_name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        remote_url:
+          type: string
+          format: uri
+        branch_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        path_prefix:
+          type: string
+          maxLength: 1024
+        include_patterns:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        exclude_patterns:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        allowed_extensions:
+          type: array
+          items:
+            type: string
+            enum: [sh, py, js, ts]
+        enabled:
+          type: boolean
+          default: true
+
+    UpdateRepositoryRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        remote_url:
+          type: string
+          format: uri
+        branch_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        path_prefix:
+          type: string
+          maxLength: 1024
+        include_patterns:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        exclude_patterns:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        allowed_extensions:
+          type: array
+          items:
+            type: string
+            enum: [sh, py, js, ts]
+        enabled:
+          type: boolean
+
+    HttpsTokenCredentialRequest:
+      type: object
+      additionalProperties: false
+      required: [auth_kind, token]
+      properties:
+        auth_kind:
+          const: https_token
+        username:
+          type: [string, 'null']
+        token:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          writeOnly: true
+
+    SshDeployKeyCredentialRequest:
+      type: object
+      additionalProperties: false
+      required: [auth_kind, private_key, host_fingerprint]
+      properties:
+        auth_kind:
+          const: ssh_deploy_key
+        private_key:
+          type: string
+          minLength: 1
+          maxLength: 16384
+          writeOnly: true
+        host_fingerprint:
+          type: string
+          minLength: 1
+          maxLength: 512
+
+    RepositorySync:
+      type: object
+      additionalProperties: false
+      required: [id, repository_id, status, trigger_type, queued_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        repository_id:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, cancelled]
+        trigger_type:
+          type: string
+          enum: [manual, scheduled, import]
+        previous_commit_sha:
+          type: [string, 'null']
+        resolved_commit_sha:
+          type: [string, 'null']
+        summary:
+          type: [object, 'null']
+          additionalProperties: true
+        error_code:
+          type: [string, 'null']
+        error_message:
+          type: [string, 'null']
+        queued_at:
+          type: string
+          format: date-time
+        started_at:
+          type: [string, 'null']
+          format: date-time
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+
+    ImportConflictPolicy:
+      type: string
+      enum: [skip, create_copy, fail]
+      default: skip
+
+    ImportItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, source_name, outcome, warnings]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [repository, script, environment_variable, schedule]
+        source_name:
+          type: string
+        outcome:
+          type: string
+          enum: [importable, requires_change, unsupported, duplicate]
+        warnings:
+          type: array
+          items:
+            type: string
+
+    ImportJob:
+      type: object
+      additionalProperties: false
+      required: [id, import_kind, source_fingerprint, status, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        import_kind:
+          type: string
+          enum: [qinglong]
+        source_fingerprint:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+        status:
+          type: string
+          enum: [analyzing, ready, applying, succeeded, failed, cancelled]
+        report:
+          type: [object, 'null']
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ImportItem'
+            summary:
+              type: object
+              additionalProperties:
+                type: integer
+        object_mapping:
+          type: [object, 'null']
+          additionalProperties:
+            type: string
+        error_message:
+          type: [string, 'null']
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        applied_at:
+          type: [string, 'null']
+          format: date-time
+
+    NotificationChannel:
+      type: object
+      additionalProperties: false
+      required: [id, name, channel_kind, enabled, event_filter, row_version]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        channel_kind:
+          type: string
+          enum: [webhook]
+        config_masked:
+          type: string
+        enabled:
+          type: boolean
+        event_filter:
+          type: array
+          items:
+            type: string
+            enum: [run_failed, run_timed_out, run_recovered, worker_offline, backup_failed]
+        row_version:
+          type: integer
+          minimum: 1
+
+    CreateNotificationChannelRequest:
+      type: object
+      additionalProperties: false
+      required: [name, channel_kind, webhook_url, event_filter]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        channel_kind:
+          type: string
+          enum: [webhook]
+        webhook_url:
+          type: string
+          format: uri
+          writeOnly: true
+        signing_secret:
+          type: [string, 'null']
+          writeOnly: true
+        event_filter:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum: [run_failed, run_timed_out, run_recovered, worker_offline, backup_failed]
+
+    UpdateNotificationChannelRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        webhook_url:
+          type: string
+          format: uri
+          writeOnly: true
+        signing_secret:
+          type: [string, 'null']
+          writeOnly: true
+        event_filter:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum: [run_failed, run_timed_out, run_recovered, worker_offline, backup_failed]
+        enabled:
+          type: boolean
+
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required:
+        [sequence, id, occurred_at, actor_type, action, target_type, result, metadata, event_hash]
+      properties:
+        sequence:
+          type: integer
+          minimum: 1
+        id:
+          $ref: '#/components/schemas/Uuid'
+        occurred_at:
+          type: string
+          format: date-time
+        actor_type:
+          type: string
+          enum: [user, worker, system]
+        actor_id:
+          type: [string, 'null']
+        action:
+          type: string
+        target_type:
+          type: string
+        target_id:
+          type: [string, 'null']
+        result:
+          type: string
+          enum: [success, failure, denied]
+        source_ip:
+          type: [string, 'null']
+        request_id:
+          type: [string, 'null']
+        metadata:
+          type: object
+          additionalProperties: true
+        event_hash:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+
+    AuditEventList:
+      type: object
+      additionalProperties: false
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+
+    Worker:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - worker_kind
+        - supported_languages
+        - capabilities
+        - version
+        - status
+        - max_concurrency
+        - active_run_count
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        worker_kind:
+          type: string
+          enum: [dedicated, per_run_oci]
+        supported_languages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScriptLanguage'
+        capabilities:
+          type: object
+          additionalProperties: true
+        version:
+          type: string
+        status:
+          type: string
+          enum: [online, draining, offline, disabled]
+        max_concurrency:
+          type: integer
+          minimum: 1
+        active_run_count:
+          type: integer
+          minimum: 0
+        last_heartbeat_at:
+          type: [string, 'null']
+          format: date-time
+
+    SystemCapabilities:
+      type: object
+      additionalProperties: false
+      required: [architecture, deployment_profile, network_modes, runtimes]
+      properties:
+        architecture:
+          type: string
+          enum: [amd64, arm64]
+        deployment_profile:
+          type: string
+          enum: [portable, isolated]
+        network_modes:
+          type: object
+          additionalProperties:
+            type: object
+            required: [supported, enforcement]
+            properties:
+              supported:
+                type: boolean
+              enforcement:
+                type: string
+                enum: [none, proxy, namespace_firewall]
+              reason:
+                type: [string, 'null']
+        runtimes:
+          type: array
+          items:
+            type: object
+            required: [language, image_digest, available]
+            properties:
+              language:
+                $ref: '#/components/schemas/ScriptLanguage'
+              image_digest:
+                type: string
+              available:
+                type: boolean
+
+    SystemSettings:
+      type: object
+      additionalProperties: false
+      required:
+        - run_metadata_retention_days
+        - log_retention_days
+        - repository_sync_retention_days
+        - row_version
+      properties:
+        run_metadata_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+        log_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+        repository_sync_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+        row_version:
+          type: integer
+          minimum: 1
+
+    UpdateSystemSettingsRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        run_metadata_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+        log_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+        repository_sync_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status, version, checks]
+      properties:
+        status:
+          type: string
+          enum: [ready, degraded, unavailable]
+        version:
+          type: string
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [ok, degraded, failed]
+
+    BackupJob:
+      type: object
+      additionalProperties: false
+      required: [id, status, download_available, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed]
+        download_available:
+          type: boolean
+        size_bytes:
+          type: [integer, 'null']
+          minimum: 0
+        sha256:
+          type: [string, 'null']
+          pattern: '^[a-f0-9]{64}$'
+        schema_version:
+          type: [integer, 'null']
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: [string, 'null']
+          format: date-time
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+        error_message:
+          type: [string, 'null']
