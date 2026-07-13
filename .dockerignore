@@ -3,6 +3,7 @@
 target
 web/node_modules
 web/dist
+docs/node_modules
 data
 *.db
 *.db-shm

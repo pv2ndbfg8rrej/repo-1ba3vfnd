@@ -12,7 +12,7 @@ services:
       PANEL_INTERNAL_TOKEN: ${PANEL_INTERNAL_TOKEN:?set PANEL_INTERNAL_TOKEN in .env}
       RUST_LOG: ${RUST_LOG:-panel_api=info,tower_http=info}
     ports:
-      - "8080:8080"
+      - "${PANEL_BIND_ADDRESS:-127.0.0.1}:${PANEL_PORT:-8080}:8080"
     volumes:
       - panel-data:/data
     networks:
